@@ -426,6 +426,118 @@ const HOUSE_PALETTE = ["#143b76", "#19799d", "#85afdc", "#644395",
 const BREAKDOWN_MUTED = { "Not classified": "#c3c2b7", "Cash & Fixed Income": "#898781", Unknown: "#c3c2b7",
                           Cash: "#898781", "Fixed Income": "#b4b1a6", "Not itemised in the export": "#dedbd2" };
 
+/** The fund colours for a comparison, by column position.
+ *
+ *  Position, not name: four funds on screen should be four separable colours, and a palette
+ *  keyed on the fund would hand two of them neighbouring blues as often as not. The table's
+ *  swatches read the same function, so the chart and the table agree.
+ *
+ *  The order is not the palette's own. HOUSE_PALETTE is ordered for a donut, where any two
+ *  slices can end up neighbours and the whole set has to hold together; its first three
+ *  entries are all blues, which on the dark theme left three funds' bars almost the same
+ *  colour. Here only two to four are ever used at once, so they are taken one hue family at
+ *  a time -- navy, amber, purple, teal -- and the rest follow for completeness. */
+const COMPARISON_COLOR_ORDER = [0, 5, 3, 1, 6, 4, 2, 7];
+function comparisonFundColor(i) {
+  const n = COMPARISON_COLOR_ORDER.length;
+  return themed(HOUSE_PALETTE[COMPARISON_COLOR_ORDER[i % n]]);
+}
+
+/** The figure at the end of a horizontal bar.
+ *
+ *  Written inside the bar where it fits, just past the end where it does not. Inside, the
+ *  ink is chosen against the fill; outside, it is the plot's own, so a sliver two pixels
+ *  wide still reads. Anything below a twentieth of a point is left blank rather than
+ *  printed as "0.0%". */
+const barEndLabels = {
+  id: "barEndLabels",
+  afterDatasetsDraw(chart, _args, opts) {
+    const { ctx } = chart;
+    ctx.save();
+    ctx.font = opts.font || "600 10px system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    const ink = opts.color || cssVar("--ink-2") || "#555";
+
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden) return;
+      meta.data.forEach((el, i) => {
+        const v = ds.data[i] || 0;
+        if (Math.abs(v) < 0.05) return;
+        const { x, base, y, height } = el.getProps(["x", "base", "y", "height"], true);
+        const text = v.toFixed(1) + "%";
+        const w = ctx.measureText(text).width;
+        if (Math.abs(x - base) >= w + 12 && height >= 9) {
+          ctx.textAlign = "right";
+          ctx.fillStyle = onDark(ds.backgroundColor) ? "#ffffff" : "#1f1e1b";
+          ctx.fillText(text, x - 6, y);
+        } else {
+          ctx.textAlign = "left";
+          ctx.fillStyle = ink;
+          ctx.fillText(text, x + 5, y);
+        }
+      });
+    });
+    ctx.restore();
+  }
+};
+
+let groupedWeightChart = null;
+
+/** Sectors down the side, one bar per fund across each of them.
+ *
+ *  rows:   [{ key, vals }]  -- vals in column order, already a percentage
+ *  labels: the column names, in the same order as vals
+ *  The wrapper is grown to fit rather than the bars being squeezed, so ten sectors against
+ *  four funds stays readable instead of becoming forty slivers. */
+function renderGroupedWeightBars(canvasId, rows, labels) {
+  const el = document.getElementById(canvasId);
+  if (!el) return;
+  if (groupedWeightChart) { groupedWeightChart.destroy(); groupedWeightChart = null; }
+  if (!rows.length) return;
+
+  const wrap = el.parentElement;
+  // a group needs room for its own bars plus a gap; 15px a bar is the point below which
+  // the figures stop fitting beside them
+  if (wrap) wrap.style.height = Math.max(220, rows.length * (labels.length * 15 + 14) + 60) + "px";
+
+  const ink2 = cssVar("--ink-2"), grid = cssVar("--grid");
+
+  groupedWeightChart = new Chart(el.getContext("2d"), {
+    type: "bar",
+    data: {
+      labels: rows.map(r => r.key),
+      datasets: labels.map((name, i) => ({
+        label: name,
+        data: rows.map(r => r.vals[i] || 0),
+        backgroundColor: comparisonFundColor(i),
+        borderWidth: 0
+      }))
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true, maintainAspectRatio: false,
+      // a figure written past the end of the longest bar needs somewhere to go
+      layout: { padding: { right: 38 } },
+      plugins: {
+        legend: { position: "top", align: "start",
+                  labels: { color: ink2, boxWidth: 12, font: { size: 11 } } },
+        tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.x.toFixed(1)}%` } },
+        barEndLabels: {}
+      },
+      scales: {
+        // gridlines stay here, unlike the stacked bars: a reader really does read these
+        // values off the axis, because comparing two bars is the whole point
+        x: { ticks: { color: ink2, callback: v => v + "%" }, grid: { color: grid },
+             beginAtZero: true },
+        y: { ticks: { color: ink2, font: { size: 11 }, autoSkip: false },
+             grid: { color: "transparent" } }
+      }
+    },
+    plugins: [barEndLabels]
+  });
+}
+
 let breakdownChartInstance = null;
 let breakdownSplitInstance = null;
 
@@ -693,6 +805,7 @@ function destroyCharts() {
   if (tradeActivityChartInstance) { tradeActivityChartInstance.destroy(); tradeActivityChartInstance = null; }
   stackedAllocationCharts.forEach(c => c.destroy());
   stackedAllocationCharts.clear();
+  if (groupedWeightChart) { groupedWeightChart.destroy(); groupedWeightChart = null; }
   if (breakdownChartInstance) { breakdownChartInstance.destroy(); breakdownChartInstance = null; }
   if (activeShareChartInstance) { activeShareChartInstance.destroy(); activeShareChartInstance = null; }
   Object.keys(pieInstances).forEach(k => { pieInstances[k].destroy(); delete pieInstances[k]; });

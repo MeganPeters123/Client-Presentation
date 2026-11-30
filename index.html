@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aylett & Co — AUM Dashboard</title>
-<link rel="stylesheet" href="css/style.css?v=04dac1e8">
+<link rel="stylesheet" href="css/style.css?v=ec520d06">
 </head>
 <body>
 
@@ -631,6 +631,66 @@
     </div>
   </div>
 
+  <!-- Several funds by GICS sector. data-no-export: see fundCmpCard. -->
+  <div id="sectorCmpCard" data-tab="exposure" class="card" style="display:none;" data-no-export>
+    <div class="card-head">
+      <div>
+        <div class="card-title">Compare sectors</div>
+        <div class="card-subtitle" id="sectorCmpSubtitle">Which sectors each mandate leans into</div>
+      </div>
+      <div class="funds-controls">
+        <select id="sectorCmpMonth" title="The date to compare at"></select>
+        <label class="inline-check" title="Show each sector as a share of that fund's equity book rather than of its whole value, so a balanced fund and an equity fund can be compared on tilt">
+          <input type="checkbox" id="sectorCmpEquityOnly"> Equities only
+        </label>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="step-head">
+        <span class="step-num">1</span>
+        <div>
+          <div class="step-title">Which funds</div>
+          <div class="step-sub" id="sectorCmpChipsSub">Pick two to four. The same pick as the other comparison cards.</div>
+        </div>
+      </div>
+      <div id="sectorCmpChips" class="chip-row"></div>
+    </div>
+
+    <div id="sectorCmpEmpty" class="empty-hint">Pick at least two funds to compare.</div>
+
+    <div id="sectorCmpBody" style="display:none;">
+      <div class="flow-step">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <div>
+            <div class="step-title">Sector by sector</div>
+            <div class="step-sub" id="sectorCmpChartSub">One bar per fund, widest disagreement first</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height:520px;"><canvas id="sectorCmpChart"></canvas></div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <div>
+            <div class="step-title">The same figures</div>
+            <div class="step-sub" id="sectorCmpTableSub">Read off rather than estimated from the bars</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="sectorCmpTable">
+            <thead></thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+        </div>
+        <div class="gap-note" id="sectorCmpNote" style="display:none;"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="activeShareCard" data-tab="activeshare" class="card" style="display:none;">
     <div class="card-head">
       <div>
@@ -1184,13 +1244,13 @@
 <script src="js/data.js?v=aa90985f"></script>
 <script src="js/holdings.js?v=619cd99d"></script>
 <script src="js/history.js?v=5ad96d12"></script>
-<script src="js/lookthrough.js?v=4051045f"></script>
+<script src="js/lookthrough.js?v=65a8592a"></script>
 <script src="js/cloud.js?v=227f1542"></script>
 <script src="js/activeshare.js?v=87ff88a8"></script>
 <script src="js/attribution.js?v=5a4f9188"></script>
-<script src="js/charts.js?v=40906c58"></script>
+<script src="js/charts.js?v=cc51f2e1"></script>
 <script src="js/tabs.js?v=b78e3903"></script>
-<script src="js/app.js?v=eb068813"></script>
+<script src="js/app.js?v=6c505727"></script>
 <script src="js/export.js?v=c93eaddd"></script>
 </body>
 </html>

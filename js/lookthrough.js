@@ -488,6 +488,75 @@ function allocationComparisonRows(columns, basis) {
     });
 }
 
+/** The sector row that is not a sector: cash and bonds, which have none. */
+const SECTOR_NON_EQUITY = "Cash & Fixed Income";
+/** The sector row that is not a position: NAV the fund's own export never itemised. */
+const SECTOR_UNITEMISED = "Not itemised in the export";
+
+/** Several funds' GICS sectors at one date.
+ *
+ *  `equityOnly` re-bases each column on its own equity book instead of on NAV, which is the
+ *  only way a balanced fund and an equity fund can be compared by sector at all: Balanced is
+ *  about a third cash and fixed income, and as a share of NAV that flattens every sector it
+ *  holds against an equity fund's.
+ *
+ *  Off, each column carries its cash row and, where its export fell short of NAV, a row
+ *  saying so, so all of them reach 100 and nothing is being compared across different
+ *  denominators without saying so. */
+function computeSectorComparison(funds, monthKey, { expandFunds = true, equityOnly = false } = {}) {
+  const columns = (funds || []).map(fund => {
+    const month = allocationMonthAtOrBefore(fund, monthKey);
+    if (!month) return null;
+    const bd = computeBreakdown(fund, month, { by: "sector", expandFunds });
+    if (!bd || !bd.rows.length) return null;
+
+    const weights = {};
+    bd.rows.forEach(r => { weights[r.key] = (weights[r.key] || 0) + r.weight; });
+
+    // What the walk never saw. Three funds report a cash total their export does not
+    // itemise, so these rows stop short of NAV; the single-fund card names that in its
+    // currency view and this is the same shortfall seen from the sector side.
+    const unitemised = 100 - bd.total;
+
+    if (equityOnly) {
+      // the equity book is everything that is not cash or bonds. "Not classified" belongs
+      // in it: those are equity positions whose sector is not known, which is a different
+      // thing from not being equity.
+      delete weights[SECTOR_NON_EQUITY];
+      const base = Object.values(weights).reduce((s, v) => s + v, 0);
+      if (!base) return null;
+      Object.keys(weights).forEach(k => { weights[k] = (weights[k] / base) * 100; });
+      return { fund, month, weights, base, unitemised,
+               unclassified: bd.unclassified, nav: false };
+    }
+
+    if (unitemised > 0.05) weights[SECTOR_UNITEMISED] = unitemised;
+    return { fund, month, weights, base: 100, unitemised,
+             unclassified: bd.unclassified, nav: true };
+  }).filter(Boolean);
+
+  const dropped = (funds || []).filter(f => !columns.some(c => c.fund === f));
+  return { columns, dropped };
+}
+
+/** A sector comparison as rows, widest disagreement first.
+ *
+ *  Cash and the unitemised shortfall sort with everything else rather than being pinned:
+ *  where two funds differ by thirty points of cash that IS the headline, and burying it
+ *  under a sector they differ on by two would be choosing the tidier answer over the true
+ *  one. They keep their own muted colours in the table so they still read as not-a-sector. */
+function sectorComparisonRows(columns) {
+  const keys = new Set();
+  columns.forEach(c => Object.keys(c.weights).forEach(k => keys.add(k)));
+  return [...keys]
+    .map(key => {
+      const vals = columns.map(c => c.weights[key] || 0);
+      return { key, vals, spread: Math.max(...vals) - Math.min(...vals) };
+    })
+    .filter(r => r.vals.some(v => Math.abs(v) > 0.005))
+    .sort((a, b) => b.spread - a.spread);
+}
+
 /** Look-through allocation for one fund and month, as percentages of that fund.
  *
  *  Returns { buckets, positions, expanded, unresolvedFunds, coverage }. `positions` is every
