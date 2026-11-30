@@ -50,20 +50,142 @@ function isCashCategory(h) {
   return CASH_ONLY_CATEGORY.test(c) && !/bond|fixed income/i.test(c);
 }
 
+/** The categories whose name is itself the custodian's local/foreign call.
+ *
+ *  The IPD extracts carry no currency column at all, and SA/offshore is decided on currency,
+ *  so every position in them defaulted to offshore — a fund of JSE blue chips reported as
+ *  91% offshore equity while its own custodian called it 91% JSE-listed. Matching the
+ *  category is what answers that, in holdingCcy below. */
+const SA_CATEGORY = /^(jse|sa\b|domestic|local)/i;
+
+/** Bloomberg exchange codes, narrowed to the exchanges this book has actually traded on.
+ *
+ *  Narrow on purpose. A general two-letter table reads Hudaco (HDC) as Danish, Stor-Age
+ *  (SSS) as Swedish and Bid Corp (BID) as Irish -- 882 wrong answers across the saved
+ *  history. Every one of those is a JSE share answered by its category long before a ticker
+ *  is consulted, so none would in fact have been asked; but the next odd three-letter code
+ *  may not be, and a map that cannot be wrong is better than one that merely happens not to
+ *  be. Add a code here when a fund first holds something on that exchange. */
+const EXCHANGE_CCY = {
+  SJ: "ZAR",
+  LN: "GBP",
+  US: "USD", UN: "USD", UQ: "USD",
+  HK: "HKD",
+  FP: "EUR", NA: "EUR", SM: "EUR", GY: "EUR", IM: "EUR",
+  AU: "AUD",
+  SW: "CHF",
+  CN: "CAD"
+};
+
+/** The currency a ticker's own spelling implies, or "".
+ *
+ *  Two forms occur and both are read: `DGE LN` as Bloomberg writes it, and `DGELN` run
+ *  together as the IPD exports do, numeric Hong Kong codes (`700HK`) included. Nothing
+ *  shorter than four characters is considered, because a bare JSE code cannot carry a
+ *  suffix and ANH is not a listing in the Netherlands. */
+function ccyFromTicker(ticker) {
+  const s = String(ticker == null ? "" : ticker).trim().toUpperCase();
+  if (s.length < 4) return "";
+  const m = s.match(/^(.+?)\s([A-Z]{2})$/) || s.match(/^(.+?)([A-Z]{2})$/);
+  return (m && EXCHANGE_CCY[m[2]]) || "";
+}
+
+/* The same company's currency from elsewhere in the saved history.
+ *
+ *  Some exports write an identifier no rule can read -- Becle arrives as the ISIN body
+ *  MX01CU010 -- while another fund's file holds the same company with its currency stated.
+ *  The company name is then the only thing the two have in common, which is exactly the
+ *  position the sector lookup is in, so this uses that lookup's own normaliser and its own
+ *  discipline: exact on the normalised name, never fuzzy, and a name that means two
+ *  currencies anywhere in the history is dropped rather than guessed.
+ *
+ *  Built once per loaded history. The cache is keyed on the periods object itself and on
+ *  how many periods it holds, so a reload or an import rebuilds it; a stale map could only
+ *  ever fail to answer, never answer differently, since a company's trading currency does
+ *  not change under it. */
+let ccyByName = null, ccyByNameFrom = null, ccyByNameCount = -1;
+
+function buildCcyByName(periods) {
+  const seen = new Map();          // nameKey -> currency, or null once it has disagreed
+  Object.values(periods || {}).forEach(snap => {
+    (snap.holdings || []).forEach(h => {
+      const ccy = String((h && h.ccy) || "").trim().toUpperCase();
+      if (!ccy) return;
+      const k = gicsNameKey(h.name);
+      if (!k) return;
+      if (!seen.has(k)) seen.set(k, ccy);
+      else if (seen.get(k) !== ccy) seen.set(k, null);
+    });
+  });
+  return seen;
+}
+
+function ccyFromKnownName(name) {
+  const periods = (typeof historyStore !== "undefined" && historyStore.periods) || {};
+  const count = Object.keys(periods).length;
+  if (ccyByNameFrom !== periods || ccyByNameCount !== count) {
+    ccyByNameFrom = periods;
+    ccyByNameCount = count;
+    ccyByName = buildCcyByName(periods);
+  }
+  const k = gicsNameKey(name);
+  return (k && ccyByName.get(k)) || "";
+}
+
 /** A holding's trading currency, falling back to what its category already implies.
  *
  *  The IPD extracts carry no currency column at all, and SA/offshore is decided on currency,
  *  so every position in them defaulted to offshore — a fund of JSE blue chips reported as
  *  91% offshore equity while its own custodian called it 91% JSE-listed. The category is the
  *  custodian's own local/foreign call, so it answers the question when the currency cannot.
- *  A foreign category still yields nothing, which is honest: it says offshore, not which
- *  currency, and that is all the file knows. */
-const SA_CATEGORY = /^(jse|sa\b|domestic|local)/i;
+ *
+ *  A foreign category used to yield nothing, which was honest but not the end of it: it says
+ *  offshore without saying which currency, and 371 global-listed lines across the four IPD
+ *  funds landed in "Unknown" on the Exposure tab — 18.4% of Momentum, which then read 73.4%
+ *  rand on a book about a fifth of which trades offshore. The ticker and, failing that, the
+ *  same company's currency elsewhere in the history answer 320 of them, with no disagreement
+ *  against any of the 14,827 lines that state their own currency. What neither answers still
+ *  yields "", because saying nothing is the only honest alternative to knowing. */
+/** The positions in one fund-month that nothing could give a currency.
+ *
+ *  Walks the same way computeBreakdown does, in-house funds included where the caller is
+ *  looking through them, so the list matches the weight the Unknown row actually shows
+ *  rather than a plausible neighbour of it. */
+function unknownCcyPositions(fund, monthKey, expandFunds) {
+  const out = new Map();
+  const fundsWithHoldings = listFundsWithHoldings();
+
+  (function walk(name, month, scale, visited) {
+    const snap = getFundSnapshotAtOrBefore(name, month, null);
+    if (!snap || !snap.total) return false;
+    const stamp = `${name}|${snap.period}`;
+    if (visited.has(stamp)) return false;
+    visited.add(stamp);
+    (snap.holdings || []).forEach(h => {
+      const w = scale * (h.pct || 0);
+      if (!w) return;
+      if (isFundHolding(h) && expandFunds) {
+        const target = resolveFundForHolding(h, fundsWithHoldings);
+        if (target && walk(target, month, scale * (h.pct || 0) / 100, visited)) return;
+      }
+      if (isNonEquityHolding(h) || holdingCcy(h)) return;
+      const k = rawTicker(h.ticker) || h.name;
+      const prev = out.get(k);
+      if (prev) prev.weight += w;
+      else out.set(k, { name: displayName(h), ticker: h.ticker, weight: w });
+    });
+    return true;
+  })(fund, monthKey, 1, new Set());
+
+  return [...out.values()].filter(u => Math.abs(u.weight) > 0.005)
+    .sort((a, b) => b.weight - a.weight);
+}
 
 function holdingCcy(h) {
-  const ccy = String(h.ccy || "").trim().toUpperCase();
+  const ccy = String((h && h.ccy) || "").trim().toUpperCase();
   if (ccy) return ccy;
-  return SA_CATEGORY.test(h.category || "") ? "ZAR" : "";
+  if (SA_CATEGORY.test((h && h.category) || "")) return "ZAR";
+  return ccyFromTicker(h && h.ticker) || ccyFromKnownName(h && h.name) || "";
 }
 
 const LOOKTHROUGH_BUCKETS = [

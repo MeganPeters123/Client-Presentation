@@ -1965,8 +1965,22 @@ function renderBreakdownSection() {
 
   // currency is the trading currency of the line, which is not the same thing as where the
   // business earns — say so, rather than letting the chart imply more than it knows
+  // A row called "Unknown" that says nothing about itself is how 18.4% of a fund went
+  // unqueried for as long as this view has existed. Where it appears, it names itself.
+  const unknownLines = breakdownBy === "ccy"
+    ? (bd.rows.find(r => r.key === "Unknown")
+        ? unknownCcyPositions(fund, month, expandFunds) : [])
+    : [];
+  const one = unknownLines.length === 1;
+  const unknownNote = unknownLines.length
+    ? ` ${one ? "One position carries" : unknownLines.length + " positions carry"}`
+      + " no currency in the export and no exchange in the code, so "
+      + `${one ? "it sits" : "they sit"} in Unknown: `
+      + unknownLines.map(u => `${u.name} ${u.weight.toFixed(1)}%`).join(", ") + "."
+    : "";
   document.getElementById("breakdownNote").textContent = breakdownBy === "ccy"
     ? "Cash first, then the currency each equity position trades in. Cash is shown whole rather than by currency — step 3 of the Allocation tab lists it line by line, which is also where to see what the revenue behind these positions is earned in."
+      + unknownNote
     : (bd.unclassified.length
       ? `${bd.unclassified.length} position(s) have no sector yet — set them below.`
       : "Every equity position has a sector.");
@@ -2809,6 +2823,16 @@ function renderExposureCompareChart(res, month) {
       + "count the same rand twice. Step 3 of the Allocation tab lists cash line by line. "
       + "A trading currency is not where the revenue is earned; the look-through on the "
       + "Allocation tab is what answers that.");
+  }
+
+  if (!bySector) {
+    const unknown = columns.filter(c => (c.weights || {}).Unknown > 0.005);
+    if (unknown.length) {
+      bits.push("<strong>Unknown</strong> is positions carrying no currency in their export "
+        + "and no exchange in their code \u2014 "
+        + unknown.map(c => `${shortFundLabel(c.fund)} ${c.weights.Unknown.toFixed(1)}%`).join(", ")
+        + ". The Exposure Breakdown card above names them.");
+    }
   }
 
   const unplaced = bySector ? columns.filter(c => (c.unclassified || []).length) : [];
