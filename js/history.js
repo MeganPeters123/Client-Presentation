@@ -706,6 +706,77 @@ function computeTopHoldings(fund, currentMonth, priorMonth, n = 10, opts = {}) {
     });
 }
 
+/** An all-capitals name, as opposed to one that merely contains capitals.
+ *
+ *  Four letters in a row, so PSG, BHP and FirstRand are not mistaken for shouting. */
+function isShoutedName(s) {
+  const str = String(s || "");
+  return str === str.toUpperCase() && /[A-Z]{4,}/.test(str) ? 1 : 0;
+}
+
+/** The month a fund actually has, at or before the one asked for.
+ *
+ *  Funds do not all land on the same month -- a mandate whose file has not arrived yet, or
+ *  one reported quarterly, sits behind the rest. Comparing them by month key alone would
+ *  hand back an empty column for those and read as "holds nothing", so each column falls
+ *  back to that fund's own most recent month and says which it used. */
+function holdingsMonthAtOrBefore(fund, monthKey) {
+  return listHoldingMonthsForFund(fund).find(m => m <= monthKey) || null;
+}
+
+/** Several funds at one date, as weights, against each other.
+ *
+ *  Weights and not values, deliberately. The global fund is reported in dollars and the
+ *  rest in rand, so a column of values would be adding currencies down the page; a weight
+ *  is the same question asked of every fund whatever it is denominated in.
+ *
+ *  `shared` is the part of the book every chosen fund holds in common -- the sum over
+ *  holdings of the smallest weight any of them carries. For two funds that is the usual
+ *  overlap figure; for more it is the floor they all clear, which is the honest reading of
+ *  "how much of this is the same portfolio".
+ */
+function computeFundComparison(funds, monthKey, opts = {}) {
+  const columns = funds.map(fund => {
+    const month = holdingsMonthAtOrBefore(fund, monthKey);
+    return { fund, month, map: month ? holdingsByKey(fund, month, opts) : new Map() };
+  }).filter(c => c.map.size);
+
+  if (columns.length < 2) return { columns, rows: [], shared: 0, totals: [] };
+
+  const keys = new Set();
+  columns.forEach(c => c.map.forEach((_, k) => keys.add(k)));
+
+  const rows = [...keys].map(key => {
+    // held is kept apart from a zero weight: a fund that does not own the share at all and
+    // one that owns a sliver rounding to 0.0% are different answers, and the table says so
+    const cells = columns.map(c => {
+      const h = c.map.get(key);
+      return { held: !!h, pct: h ? h.pct : 0, name: h ? h.name : null };
+    });
+    // Which spelling names the row, where the files disagree. One export shouts
+    // (BRITISH AMERICAN TOBACCO PLC), another does not, and they are the same company --
+    // so the quieter spelling wins, and the biggest holder's only decides between two of
+    // the same kind. Picking purely by weight meant the label changed with the month and
+    // with which funds happened to be on screen; this does not. Only a spelling some file
+    // actually produced is ever shown, so PSG and BHP are never title-cased into nonsense.
+    const best = cells.filter(c => c.held)
+      .sort((a, b) => (isShoutedName(a.name) - isShoutedName(b.name)) || (b.pct - a.pct))[0];
+    const pcts = cells.map(c => c.pct);
+    return {
+      key,
+      name: (best && best.name) || key,
+      cells,
+      held: cells.filter(c => c.held).length,
+      max: Math.max(...pcts),
+      spread: Math.max(...pcts) - Math.min(...pcts)
+    };
+  });
+
+  const shared = rows.reduce((s, r) => s + Math.min(...r.cells.map(c => c.pct)), 0);
+  const totals = columns.map((_, i) => rows.reduce((s, r) => s + r.cells[i].pct, 0));
+  return { columns, rows, shared, totals };
+}
+
 /** Positions opened since the comparison period, and those closed out of it.
  *  minPct of 0 returns everything, including moves that round to 0.0%. */
 function computePortfolioChanges(fund, currentMonth, priorMonth, minPct = 0, opts = {}) {

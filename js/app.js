@@ -2147,6 +2147,233 @@ document.getElementById("changesThreshold").addEventListener("change", () => {
   if (fund && current && prior) renderPortfolioChanges(fund, current, prior);
 });
 
+/* ---------- Compare funds ----------
+ *
+ * The Holdings card above compares one fund against itself at two dates. This compares
+ * several funds at one date, which is the other question the book raises: most of these
+ * mandates are run against the same house view, so what matters is not what each holds but
+ * where they have drifted apart. Hence the sort -- widest gap first, so the thirty positions
+ * they agree on sink and the handful they do not float.
+ */
+
+const FUND_CMP_MAX = 4;
+const FUND_CMP_PICK_KEY = "aum-dashboard-compare-funds";
+
+let fundCmpPick = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FUND_CMP_PICK_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter(x => typeof x === "string").slice(0, FUND_CMP_MAX) : [];
+  } catch (e) { return []; }
+})();
+
+function saveFundCmpPick() {
+  try { localStorage.setItem(FUND_CMP_PICK_KEY, JSON.stringify(fundCmpPick)); } catch (e) {}
+}
+
+// column 0..n-1 is a fund, "gap" the spread, "name" alphabetical
+let fundCmpSort = { col: "gap", dir: "desc" };
+
+/** Enough of the name to tell four mandates apart in a column head.
+ *
+ *  The full name goes in the title attribute rather than being dropped: "GTC" and
+ *  "MOMENTUM" are what distinguishes these in conversation, and the house prefix and the
+ *  "- AYLETT" suffix are on nearly all of them, so they distinguish nothing. */
+function shortFundLabel(fund) {
+  let f = String(fund || "").trim();
+  f = f.replace(/\s*[-\u2013]\s*AYLETT\s*$/i, "");
+  f = f.replace(/\s+co\s+Aylett\s*$/i, "");
+  f = f.replace(/^Aylett\s+/i, "");
+  return f.trim() || String(fund || "");
+}
+
+function renderFundCompare() {
+  const card = document.getElementById("fundCmpCard");
+  if (!card) return;
+  const funds = listFundsWithHoldings();
+  // one fund cannot be compared with anything, so the card stays out of the way entirely
+  if (funds.length < 2) { card.style.display = "none"; return; }
+  card.style.display = "block";
+
+  fundCmpPick = fundCmpPick.filter(f => funds.includes(f));
+
+  const monthSel = document.getElementById("fundCmpMonth");
+  const months = [...new Set(funds.flatMap(f => listHoldingMonthsForFund(f)))].sort().reverse();
+  const prev = monthSel.value;
+  monthSel.innerHTML = months.map(m => `<option value="${m}">${monthLabelFromKey(m)}</option>`).join("");
+  monthSel.value = months.includes(prev) ? prev : months[0];
+
+  const chips = document.getElementById("fundCmpChips");
+  const atCap = fundCmpPick.length >= FUND_CMP_MAX;
+  chips.innerHTML = funds.map(f => {
+    const on = fundCmpPick.includes(f);
+    return `<button type="button" class="cmp-chip${on ? " on" : ""}" data-fund="${escAttr(f)}"`
+      + `${!on && atCap ? " disabled" : ""} title="${escAttr(f)}">${shortFundLabel(f)}</button>`;
+  }).join("");
+  chips.querySelectorAll(".cmp-chip").forEach(b => b.addEventListener("click", () => {
+    const f = b.dataset.fund;
+    if (fundCmpPick.includes(f)) fundCmpPick = fundCmpPick.filter(x => x !== f);
+    else if (fundCmpPick.length < FUND_CMP_MAX) fundCmpPick = fundCmpPick.concat(f);
+    saveFundCmpPick();
+    renderFundCompare();
+  }));
+  document.getElementById("fundCmpChipsSub").textContent = atCap
+    ? "Four is the most that fits a readable table \u2014 unpick one to swap. Internal only; this block has no export button."
+    : "Pick two to four. Internal only \u2014 this block has no export button.";
+
+  const empty = document.getElementById("fundCmpEmpty");
+  const body = document.getElementById("fundCmpBody");
+  if (fundCmpPick.length < 2) {
+    empty.textContent = fundCmpPick.length
+      ? "Pick one more fund to compare against."
+      : "Pick at least two funds to compare.";
+    empty.style.display = "block";
+    body.style.display = "none";
+    document.getElementById("fundCmpSubtitle").textContent =
+      "Where two mandates hold the same thing, and where they part";
+    return;
+  }
+
+  const month = monthSel.value;
+  const opts = {
+    excludeBonds: document.getElementById("fundCmpExcludeBonds").checked,
+    expandFunds: document.getElementById("fundCmpLookThrough").checked,
+    region: document.getElementById("fundCmpRegion").value
+  };
+  const res = computeFundComparison(fundCmpPick, month, opts);
+
+  // a fund with nothing saved at or before this date is dropped by the computation; say
+  // which, rather than quietly showing a comparison of fewer funds than were asked for
+  const dropped = fundCmpPick.filter(f => !res.columns.some(c => c.fund === f));
+  if (res.columns.length < 2) {
+    empty.textContent = `Nothing saved at or before ${monthLabelFromKey(month)} for `
+      + `${dropped.join(" or ")}, so there is nothing to compare at that date.`;
+    empty.style.display = "block";
+    body.style.display = "none";
+    return;
+  }
+  empty.style.display = "none";
+  body.style.display = "block";
+
+  renderFundCompareTable(res, month, dropped);
+}
+
+function renderFundCompareTable(res, month, dropped) {
+  const { columns, rows, shared } = res;
+  const n = columns.length;
+
+  document.getElementById("fundCmpSubtitle").textContent =
+    columns.map(c => shortFundLabel(c.fund)).join("  vs  ") + ` \u2014 ${monthLabelFromKey(month)}`;
+
+  const sorted = rows.slice().sort((a, b) => {
+    const dir = fundCmpSort.dir === "asc" ? 1 : -1;
+    if (fundCmpSort.col === "name") return a.name.localeCompare(b.name, "en", { sensitivity: "base" }) * dir;
+    if (fundCmpSort.col === "gap") return (a.spread - b.spread) * dir;
+    const i = Number(fundCmpSort.col);
+    return (a.cells[i].pct - b.cells[i].pct) * dir;
+  });
+
+  const limitRaw = document.getElementById("fundCmpRows").value;
+  const limit = limitRaw === "all" ? sorted.length : Number(limitRaw);
+  const shown = sorted.slice(0, limit);
+
+  const ind = col => fundCmpSort.col === col
+    ? `<span class="sort-ind">${fundCmpSort.dir === "asc" ? "\u25b2" : "\u25bc"}</span>`
+    : `<span class="sort-ind"></span>`;
+
+  document.querySelector("#fundCmpTable thead").innerHTML = `<tr>
+    <th data-sort="name">Holding${ind("name")}</th>
+    ${columns.map((c, i) => {
+      // A column behind the chosen month says so in its own head rather than only in the
+      // note underneath. Eight months of drift between two columns is not a difference in
+      // mandate, and a reader comparing the numbers has to be told at the numbers.
+      const behind = c.month !== month ? monthsBetween(c.month, month) : 0;
+      const stale = behind > MAX_CARRY_FORWARD_MONTHS;
+      const asOf = behind
+        ? `<div class="col-asof${stale ? " stale" : ""}">${monthLabelFromKey(c.month)}</div>`
+        : "";
+      return `<th style="text-align:right;" data-sort="${i}" title="${escAttr(c.fund)}`
+        + `${behind ? ` \u2014 compared at ${monthLabelFromKey(c.month)}, its most recent saved month` : ""}">`
+        + `${shortFundLabel(c.fund)}${ind(String(i))}${asOf}</th>`;
+    }).join("")}
+    <th style="text-align:right;" data-sort="gap" title="The widest difference between any two of the funds on this row">Gap${ind("gap")}</th>
+  </tr>`;
+
+  document.querySelector("#fundCmpTable tbody").innerHTML = shown.map(r => `<tr>
+    <td>${r.name}</td>
+    ${r.cells.map(c => c.held
+      ? `<td class="num">${c.pct.toFixed(1)}</td>`
+      : `<td class="num absent" title="not held">\u2014</td>`).join("")}
+    <td class="num gap">${r.spread.toFixed(1)}</td>
+  </tr>`).join("");
+
+  // the totals add up what is on screen, so the column ties to the rows above it; where
+  // the list is cut short that is a part of each book, not all of it, and the label says so
+  const shownTotals = columns.map((_, i) => shown.reduce((sum, r) => sum + r.cells[i].pct, 0));
+  const allShown = shown.length === rows.length;
+  document.querySelector("#fundCmpTable tfoot").innerHTML = `<tr>
+    <th>${allShown ? "Total" : `These ${shown.length}`}</th>
+    ${shownTotals.map(t => `<th style="text-align:right;">${t.toFixed(1)}</th>`).join("")}
+    <th></th>
+  </tr>`;
+
+  document.querySelector("#fundCmpTable thead").querySelectorAll("th[data-sort]").forEach(th =>
+    th.addEventListener("click", () => {
+      const col = th.dataset.sort;
+      // a second click on the same column turns it round; a new column starts the way that
+      // column is worth reading -- biggest first for a weight, A to Z for a name
+      if (fundCmpSort.col === col) fundCmpSort.dir = fundCmpSort.dir === "asc" ? "desc" : "asc";
+      else fundCmpSort = { col, dir: col === "name" ? "asc" : "desc" };
+      renderFundCompareTable(res, month, dropped);
+    }));
+
+  const held = n === 2 ? "both" : `all ${n}`;
+  document.getElementById("fundCmpTableSub").textContent =
+    `${rows.length} holding${rows.length === 1 ? "" : "s"} between them, `
+    + `${allShown ? "all shown" : `${shown.length} shown`} \u00b7 `
+    + `${shared.toFixed(1)}% of the book is held by ${held} at the same time`;
+
+  // The as-of trap: a fund whose file has not arrived is compared at its own last date, and
+  // nothing on the row says so unless this does. Every column that is not on the chosen
+  // month is named, so a comparison of September against October is never silent.
+  const behind = columns.filter(c => c.month !== month);
+  const note = document.getElementById("fundCmpAsOfNote");
+  const bits = [];
+  if (behind.length) {
+    // two months is what the consolidated figure already treats as still current, so the
+    // same line is drawn here rather than a second one invented for this table
+    const stale = behind.filter(c => monthsBetween(c.month, month) > MAX_CARRY_FORWARD_MONTHS);
+    bits.push(`<strong>Not every column is ${monthLabelFromKey(month)}.</strong> `
+      + behind.map(c => `${escAttr(c.fund)} is compared at ${monthLabelFromKey(c.month)}, `
+        + "its most recent saved month").join("; ") + "."
+      + (stale.length
+        ? ` ${stale.length === 1 ? "That column is" : "Those columns are"} more than `
+          + `${MAX_CARRY_FORWARD_MONTHS} months behind the rest, so most of what the gap `
+          + `shows is time rather than a difference in mandate. Treat `
+          + `${stale.length === 1 ? "it" : "them"} as a different date, not a different fund.`
+        : ""));
+  }
+  if (dropped.length) {
+    bits.push(`<strong>${dropped.length === 1 ? "One fund is" : dropped.length + " funds are"} `
+      + `not in this comparison.</strong> Nothing saved at or before ${monthLabelFromKey(month)} for `
+      + dropped.map(f => escAttr(f)).join(", ") + ".");
+  }
+  // weights are comparable across currencies and values are not, which is why there is no
+  // rand column here at all -- worth saying once where a dollar fund is on screen.
+  // The column total is the second thing a reader queries, so it is answered here too.
+  bits.push("Weights only. The funds are not all reported in the same currency, so a column "
+    + "of values would be adding rand to dollars; a weight asks the same question of each. "
+    + "Cash and derivatives are left out, so a column adds to the invested book rather "
+    + "than to 100.");
+  note.innerHTML = bits.join("<br><br>");
+  note.style.display = bits.length ? "block" : "none";
+}
+
+["fundCmpMonth", "fundCmpExcludeBonds", "fundCmpLookThrough", "fundCmpRegion", "fundCmpRows"]
+  .forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", renderFundCompare);
+  });
+
 /* ---------- Trading Activity (from saved trade history) ---------- */
 // Cash and money-market flows dwarf the equity/bond trading Megan presents on, so they're
 // off the chart by default rather than left out of the data.
@@ -2591,6 +2818,7 @@ function renderAll() {
   renderAttributionSection();
   renderBreakdownSection();
   renderHoldingsSections();
+  renderFundCompare();
   renderTradeActivitySection();
   renderTopTradesSection();
   renderTradesSection();

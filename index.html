@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aylett & Co — AUM Dashboard</title>
-<link rel="stylesheet" href="css/style.css?v=dec25123">
+<link rel="stylesheet" href="css/style.css?v=00132075">
 </head>
 <body>
 
@@ -426,6 +426,71 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fund against fund at one date.
+       data-no-export is deliberate: this block names two or more mandates side by side, and
+       a Copy/PNG button on it puts other clients' books one click away from a client deck.
+       Remove the attribute if that stops being a concern. -->
+  <div id="fundCmpCard" data-tab="holdings" class="card" style="display:none;" data-no-export>
+    <div class="card-head">
+      <div>
+        <div class="card-title">Compare funds</div>
+        <div class="card-subtitle" id="fundCmpSubtitle">Where two mandates hold the same thing, and where they part</div>
+      </div>
+      <div class="funds-controls">
+        <select id="fundCmpMonth" title="The date to compare at"></select>
+        <label class="inline-check" title="Leave out bonds and bills, so the comparison is the equity book">
+          <input type="checkbox" id="fundCmpExcludeBonds"> Equities only
+        </label>
+        <label class="inline-check" title="Replace a holding in one of the firm's own funds with the shares it owns">
+          <input type="checkbox" id="fundCmpLookThrough" checked> Look through
+        </label>
+        <select id="fundCmpRegion" title="Limit the comparison to one side of the book">
+          <option value="all" selected>SA and global</option>
+          <option value="sa">SA only</option>
+          <option value="global">Global only</option>
+        </select>
+        <select id="fundCmpRows" title="How many holdings to list">
+          <option value="25" selected>Top 25</option>
+          <option value="50">Top 50</option>
+          <option value="all">All of them</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="step-head">
+        <span class="step-num">1</span>
+        <div>
+          <div class="step-title">Which funds</div>
+          <div class="step-sub" id="fundCmpChipsSub">Pick two to four. Internal only &mdash; this block has no export button.</div>
+        </div>
+      </div>
+      <div id="fundCmpChips" class="chip-row"></div>
+    </div>
+
+    <div id="fundCmpEmpty" class="empty-hint">Pick at least two funds to compare.</div>
+
+    <div id="fundCmpBody" style="display:none;">
+      <div class="flow-step">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <div>
+            <div class="step-title">Where they differ</div>
+            <div class="step-sub" id="fundCmpTableSub">Widest gap first, so what they disagree about is at the top</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="fundCmpTable">
+            <thead></thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+        </div>
+        <div class="gap-note" id="fundCmpAsOfNote" style="display:none;"></div>
       </div>
     </div>
   </div>
@@ -1057,14 +1122,14 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="js/data.js?v=aa90985f"></script>
 <script src="js/holdings.js?v=619cd99d"></script>
-<script src="js/history.js?v=ed349218"></script>
+<script src="js/history.js?v=5ad96d12"></script>
 <script src="js/lookthrough.js?v=e431cd29"></script>
 <script src="js/cloud.js?v=227f1542"></script>
 <script src="js/activeshare.js?v=87ff88a8"></script>
 <script src="js/attribution.js?v=5a4f9188"></script>
 <script src="js/charts.js?v=b31600c0"></script>
 <script src="js/tabs.js?v=b78e3903"></script>
-<script src="js/app.js?v=1592b7a1"></script>
+<script src="js/app.js?v=81aed424"></script>
 <script src="js/export.js?v=c93eaddd"></script>
 </body>
 </html>
