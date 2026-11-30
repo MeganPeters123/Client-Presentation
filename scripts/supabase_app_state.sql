@@ -13,7 +13,7 @@
 -- checked, while these are small files and personal calls that are only ever entered here.
 
 create table if not exists public.app_state (
-  key        text        primary key,        -- 'sa_income' | 'index_weights'
+  key        text        primary key,        -- 'sa_income' | 'index_weights' | 'attribution'
   value      jsonb       not null,
   updated_at timestamptz not null default now()
 );
@@ -43,7 +43,15 @@ create policy "signed in can update app state"
   using (true)
   with check (true);
 
--- no delete policy: a row here is replaced, never removed, so a mis-click cannot empty it
+-- No delete policy, so the row itself cannot be removed. Do not read that as the contents
+-- being safe: an UPDATE can replace a value with an empty one and leave the row standing,
+-- which is exactly what happened the day a YTD upload took the October attribution with it.
+-- What actually protects the contents is elsewhere --
+--   * the conditional write in js/cloud.js, so a save that was computed against a value
+--     somebody has since changed is re-read and merged rather than applied; and
+--   * scripts/supabase_app_state_history.sql, which keeps the last 20 values per key, so a
+--     replacement that should not have happened can be put back.
+-- Neither is a policy on this table, so neither shows up in the check below.
 
 -- ---------------------------------------------------------------- check it took
 
