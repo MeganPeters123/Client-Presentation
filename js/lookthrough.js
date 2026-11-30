@@ -490,39 +490,64 @@ function allocationComparisonRows(columns, basis) {
 
 /** The sector row that is not a sector: cash and bonds, which have none. */
 const SECTOR_NON_EQUITY = "Cash & Fixed Income";
-/** The sector row that is not a position: NAV the fund's own export never itemised. */
-const SECTOR_UNITEMISED = "Not itemised in the export";
+/** The currency cut keeps these two apart, because calling a bond cash had Balanced
+ *  reporting 31.5% cash against the 13.3% it actually holds. */
+const CCY_CASH = "Cash";
+const CCY_BONDS = "Fixed Income";
+/** The row that is not a position: NAV the fund's own export never itemised. */
+const EXPOSURE_UNITEMISED = "Not itemised in the export";
+/** Rows that are not exposure to anything, so `equityOnly` drops them and re-bases. */
+const EXPOSURE_NON_EQUITY = [SECTOR_NON_EQUITY, CCY_CASH, CCY_BONDS, EXPOSURE_UNITEMISED];
 
-/** Several funds' GICS sectors at one date.
+/** Several funds' exposure at one date, by GICS sector or by trading currency.
  *
- *  `equityOnly` re-bases each column on its own equity book instead of on NAV, which is the
- *  only way a balanced fund and an equity fund can be compared by sector at all: Balanced is
- *  about a third cash and fixed income, and as a share of NAV that flattens every sector it
- *  holds against an equity fund's.
+ *  `by` is passed through to computeBreakdown, so each column is the same walk the
+ *  single-fund card makes -- but the currency cut needs the card's own presentation on top
+ *  of it, and that is done here so both cards get it from one place:
  *
- *  Off, each column carries its cash row and, where its export fell short of NAV, a row
- *  saying so, so all of them reach 100 and nothing is being compared across different
- *  denominators without saying so. */
-function computeSectorComparison(funds, monthKey, { expandFunds = true, equityOnly = false } = {}) {
+ *    the engine returns each currency's WHOLE exposure, cash included, so a rand row would
+ *    carry the rand cash as well as the rand equity. The card instead shows cash and fixed
+ *    income whole, in rows of their own, and nets each currency down to its equity. Four
+ *    parts -- cash, bonds, the unitemised remainder and the equity by currency -- that add
+ *    to exactly 100.
+ *
+ *  `equityOnly` re-bases each column on its own equity book. It is the only way a balanced
+ *  fund and an equity fund can be compared at all: Balanced is about a third cash and fixed
+ *  income, and as a share of NAV that flattens everything it holds against an equity fund's.
+ *  The unitemised remainder is dropped from that base rather than re-based -- nobody knows
+ *  whether it is equity, and assuming it is would invent the figure the row exists to flag.
+ */
+function computeExposureComparison(funds, monthKey,
+                                   { by = "sector", expandFunds = true, equityOnly = false } = {}) {
   const columns = (funds || []).map(fund => {
     const month = allocationMonthAtOrBefore(fund, monthKey);
     if (!month) return null;
-    const bd = computeBreakdown(fund, month, { by: "sector", expandFunds });
+    const bd = computeBreakdown(fund, month, { by, expandFunds });
     if (!bd || !bd.rows.length) return null;
 
-    const weights = {};
-    bd.rows.forEach(r => { weights[r.key] = (weights[r.key] || 0) + r.weight; });
-
     // What the walk never saw. Three funds report a cash total their export does not
-    // itemise, so these rows stop short of NAV; the single-fund card names that in its
-    // currency view and this is the same shortfall seen from the sector side.
+    // itemise, so these rows stop short of NAV.
     const unitemised = 100 - bd.total;
+    const weights = {};
+
+    if (by === "ccy") {
+      const cashBy = bd.cashByKey || {}, bondBy = bd.bondByKey || {};
+      bd.rows.forEach(r => {
+        // the equity in this currency, with the cash and bonds held in it taken out --
+        // they are reported whole, below, so leaving them here would count them twice
+        const equity = r.weight - (cashBy[r.key] || 0) - (bondBy[r.key] || 0);
+        if (Math.abs(equity) > 0.005) weights[r.key] = (weights[r.key] || 0) + equity;
+      });
+      if (Math.abs(bd.cash || 0) > 0.005) weights[CCY_CASH] = bd.cash;
+      if (Math.abs(bd.bonds || 0) > 0.005) weights[CCY_BONDS] = bd.bonds;
+    } else {
+      bd.rows.forEach(r => { weights[r.key] = (weights[r.key] || 0) + r.weight; });
+    }
 
     if (equityOnly) {
-      // the equity book is everything that is not cash or bonds. "Not classified" belongs
-      // in it: those are equity positions whose sector is not known, which is a different
-      // thing from not being equity.
-      delete weights[SECTOR_NON_EQUITY];
+      // "Not classified" stays: those are equity positions whose sector is not known, which
+      // is a different thing from not being equity.
+      EXPOSURE_NON_EQUITY.forEach(k => { delete weights[k]; });
       const base = Object.values(weights).reduce((s, v) => s + v, 0);
       if (!base) return null;
       Object.keys(weights).forEach(k => { weights[k] = (weights[k] / base) * 100; });
@@ -530,7 +555,7 @@ function computeSectorComparison(funds, monthKey, { expandFunds = true, equityOn
                unclassified: bd.unclassified, nav: false };
     }
 
-    if (unitemised > 0.05) weights[SECTOR_UNITEMISED] = unitemised;
+    if (unitemised > 0.05) weights[EXPOSURE_UNITEMISED] = unitemised;
     return { fund, month, weights, base: 100, unitemised,
              unclassified: bd.unclassified, nav: true };
   }).filter(Boolean);
@@ -539,13 +564,16 @@ function computeSectorComparison(funds, monthKey, { expandFunds = true, equityOn
   return { columns, dropped };
 }
 
-/** A sector comparison as rows, widest disagreement first.
+/** An exposure comparison as rows, widest disagreement first.
  *
- *  Cash and the unitemised shortfall sort with everything else rather than being pinned:
- *  where two funds differ by thirty points of cash that IS the headline, and burying it
- *  under a sector they differ on by two would be choosing the tidier answer over the true
- *  one. They keep their own muted colours in the table so they still read as not-a-sector. */
-function sectorComparisonRows(columns) {
+ *  Cash and the unitemised remainder sort with everything else rather than being pinned to
+ *  the top as they are on the single-fund card. There, cash leads because the card is
+ *  describing one fund from the outside in. Here the question is where two funds part, and
+ *  where they differ by thirty points of cash that IS the headline -- while where they do
+ *  not, pinning it above a sector they differ on by fifteen would be choosing the tidier
+ *  answer over the true one. They keep their own muted colours, so they still read as
+ *  not-a-sector and not-a-currency. */
+function exposureComparisonRows(columns) {
   const keys = new Set();
   columns.forEach(c => Object.keys(c.weights).forEach(k => keys.add(k)));
   return [...keys]

@@ -1420,7 +1420,7 @@ document.getElementById("lookThroughExpand").addEventListener("change", renderBr
 // and the allocation comparison, which looks through the same funds the same way
 document.getElementById("lookThroughExpand").addEventListener("change", renderAllocationCompare);
 // and the sector comparison, which looks through the same funds the same way
-document.getElementById("lookThroughExpand").addEventListener("change", renderSectorCompare);
+document.getElementById("lookThroughExpand").addEventListener("change", renderExposureCompare);
 
 /** Steps 2 and 3 of the allocation card. The card itself is shown or hidden by
  *  renderAllocationSection, which owns the fund and period selectors both steps read, so
@@ -2006,7 +2006,7 @@ function renderSectorAssignment(unclassified) {
       setManualSector(sel.dataset.ticker, sel.value);
       renderSaIncomeSourceList();
       renderBreakdownSection();
-      renderSectorCompare();
+      renderExposureCompare();
     });
   });
 }
@@ -2221,7 +2221,7 @@ function renderCmpChips(containerId, funds) {
     saveFundCmpPick();
     renderFundCompare();
     renderAllocationCompare();
-    renderSectorCompare();
+    renderExposureCompare();
   }));
   return atCap;
 }
@@ -2599,52 +2599,66 @@ document.querySelectorAll("#allocCmpBasis button").forEach(btn => {
 });
 document.getElementById("allocCmpMonth").addEventListener("change", renderAllocationCompare);
 
-/* ---------- Compare sectors ----------
+/* ---------- Compare exposure ----------
  *
  * The third cut of the same question. Allocation says how much equity; this says which
- * equity, which is what a client asks once they have accepted the first answer.
+ * equity -- by the currency it trades in, or by its GICS sector -- which is what a client
+ * asks once they have accepted the first answer. The toggle is the breakdown card's own,
+ * in the same order, so the two read as one idea at two scopes.
  *
  * Grouped bars, not stacked. The allocation card stacks because each bar is one fund and
  * the question is what that fund is made of. Here the question runs the other way -- on
- * Materials, how do these four differ -- so the sector is the category and the funds are
- * the series, read across one line rather than tracked as a band through four stacks.
+ * Materials, or on rand, how do these four differ -- so the category is the sector or the
+ * currency and the funds are the series, read across one line rather than tracked as a
+ * band through four stacks.
  *
- * Only sectors. The breakdown card above also cuts by trading currency, and that view
- * splits cash out of each currency, nets the equity rows against it and names whatever the
- * export failed to itemise. Reproducing that carefully enough to agree with it was a larger
- * job than it looks, and a comparison that disagreed with the card above it would be worse
- * than one that does not exist.
+ * The currency cut is not the engine's raw output and must not be: computeBreakdown gives
+ * each currency its whole exposure, cash included, and the card above shows cash and bonds
+ * whole with the currencies netted down to equity. That arithmetic lives once, in
+ * computeExposureComparison, so these two cards cannot drift apart.
  */
 
-let sectorCmpEquityOnly = false;
+let expCmpEquityOnly = false;
+let expCmpBy = "ccy";
 
-function renderSectorCompare() {
-  const card = document.getElementById("sectorCmpCard");
+function renderExposureCompare() {
+  const card = document.getElementById("expCmpCard");
   if (!card) return;
   const funds = listFundsWithHoldings();
 
+  if (funds.length < 2) { card.style.display = "none"; return; }
+  card.style.display = "block";
+
   // No sector mapping means every holding reads "Not classified", which is four columns of
-  // one row. The breakdown card hides its own sector toggle on the same test.
+  // one row. The breakdown card hides its own sector toggle on the same test, and this
+  // card does the same rather than hiding itself: currency needs no mapping and is still
+  // worth showing. A cut that is hidden while it is selected has to fall back, or the card
+  // would go on rendering a sector comparison nobody can reach the toggle for.
   const haveSectors = Object.keys(saIncStore.gicsSource || {}).length
     + Object.keys(saIncStore.sector || {}).length > 0;
-  if (funds.length < 2 || !haveSectors) { card.style.display = "none"; return; }
-  card.style.display = "block";
+  const seg = document.getElementById("expCmpBySeg");
+  seg.querySelectorAll('button[data-val="sector"]').forEach(b => {
+    b.style.display = haveSectors ? "" : "none";
+  });
+  if (!haveSectors && expCmpBy === "sector") expCmpBy = "ccy";
+  seg.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("active", b.dataset.val === expCmpBy));
 
   fundCmpPick = fundCmpPick.filter(f => funds.includes(f));
 
-  const monthSel = document.getElementById("sectorCmpMonth");
+  const monthSel = document.getElementById("expCmpMonth");
   const months = listAllPeriodMonths();
   const prev = monthSel.value;
   monthSel.innerHTML = months.map(m => `<option value="${m}">${monthLabelFromKey(m)}</option>`).join("");
   monthSel.value = months.includes(prev) ? prev : months[0];
 
-  const atCap = renderCmpChips("sectorCmpChips", funds);
-  document.getElementById("sectorCmpChipsSub").textContent = atCap
+  const atCap = renderCmpChips("expCmpChips", funds);
+  document.getElementById("expCmpChipsSub").textContent = atCap
     ? "Four is the most that fits a readable bar \u2014 unpick one to swap. The same pick as the other comparison cards."
     : "Pick two to four. The same pick as the other comparison cards.";
 
-  const empty = document.getElementById("sectorCmpEmpty");
-  const body = document.getElementById("sectorCmpBody");
+  const empty = document.getElementById("expCmpEmpty");
+  const body = document.getElementById("expCmpBody");
   const stop = msg => {
     empty.textContent = msg;
     empty.style.display = "block";
@@ -2652,18 +2666,19 @@ function renderSectorCompare() {
   };
 
   if (fundCmpPick.length < 2) {
-    document.getElementById("sectorCmpSubtitle").textContent = "Which sectors each mandate leans into";
+    document.getElementById("expCmpSubtitle").textContent =
+      "The same two cuts as above, across several funds at once";
     stop(fundCmpPick.length ? "Pick one more fund to compare against."
                             : "Pick at least two funds to compare.");
     return;
   }
 
   const month = monthSel.value;
-  sectorCmpEquityOnly = document.getElementById("sectorCmpEquityOnly").checked;
+  expCmpEquityOnly = document.getElementById("expCmpEquityOnly").checked;
   // the same in-house fund treatment as every other card on these two tabs
   const expandFunds = document.getElementById("lookThroughExpand").value === "expand";
-  const res = computeSectorComparison(fundCmpPick, month,
-    { expandFunds, equityOnly: sectorCmpEquityOnly });
+  const res = computeExposureComparison(fundCmpPick, month,
+    { by: expCmpBy, expandFunds, equityOnly: expCmpEquityOnly });
 
   if (res.columns.length < 2) {
     stop(`Nothing saved at or before ${monthLabelFromKey(month)} for `
@@ -2673,32 +2688,40 @@ function renderSectorCompare() {
   empty.style.display = "none";
   body.style.display = "block";
 
-  renderSectorCompareChart(res, month);
+  renderExposureCompareChart(res, month);
 }
 
-function renderSectorCompareChart(res, month) {
+function renderExposureCompareChart(res, month) {
   const { columns, dropped } = res;
-  const rows = sectorComparisonRows(columns);
+  const rows = exposureComparisonRows(columns);
+  const bySector = expCmpBy === "sector";
+  const what = bySector ? "sector" : "currency";
 
-  document.getElementById("sectorCmpSubtitle").textContent =
+  document.getElementById("expCmpSubtitle").textContent =
     columns.map(c => shortFundLabel(c.fund)).join("  vs  ")
     + ` \u2014 ${monthLabelFromKey(month)}`
-    + (sectorCmpEquityOnly ? ", share of each equity book" : ", share of each fund");
+    + `, by ${bySector ? "GICS sector" : "trading currency"}`
+    + (expCmpEquityOnly ? ", share of each equity book" : ", share of each fund");
 
-  document.getElementById("sectorCmpChartSub").textContent = sectorCmpEquityOnly
-    ? "Each sector as a share of that fund's equity, widest disagreement first"
-    : "Each sector as a share of that fund, widest disagreement first";
+  document.getElementById("expCmpChartTitle").textContent =
+    bySector ? "Sector by sector" : "Currency by currency";
+  document.getElementById("expCmpChartSub").textContent = expCmpEquityOnly
+    ? `Each ${what} as a share of that fund's equity, widest disagreement first`
+    : `Each ${what} as a share of that fund, widest disagreement first`;
 
-  renderGroupedWeightBars("sectorCmpChart", rows, columns.map(c => shortFundLabel(c.fund)));
+  renderGroupedWeightBars("expCmpChart", rows, columns.map(c => shortFundLabel(c.fund)));
 
   // ---- the table
   const cell = v => (Math.abs(v) >= 0.05 ? v.toFixed(1) + "%" : "\u2014");
-  // cash and the unitemised row keep the muted greys the breakdown card gives them, so they
-  // still read as not-a-sector even while they sort among the sectors by gap
-  const swatch = k => themed(BREAKDOWN_MUTED[k] || LOOKTHROUGH_COLORS[k] || "#b7b7b9");
+  // Cash, fixed income and the unitemised row keep the muted greys the breakdown card
+  // gives them, so they still read as not-a-sector and not-a-currency even while they sort
+  // among the rest by gap. Currencies keep the house colours they carry on every other
+  // card -- rand is the same navy here as on the Allocation tab.
+  const swatch = k => themed(BREAKDOWN_MUTED[k]
+    || (bySector ? null : CURRENCY_COLORS[k]) || LOOKTHROUGH_COLORS[k] || "#b7b7b9");
 
-  document.querySelector("#sectorCmpTable thead").innerHTML = `
-    <tr><th>Sector</th>
+  document.querySelector("#expCmpTable thead").innerHTML = `
+    <tr><th>${bySector ? "Sector" : "Currency"}</th>
       ${columns.map((c, i) => {
         const behind = c.month !== month ? monthsBetween(c.month, month) : 0;
         const stale = behind > MAX_CARRY_FORWARD_MONTHS;
@@ -2713,7 +2736,7 @@ function renderSectorCompareChart(res, month) {
       <th style="text-align:right;" title="The widest difference between any two funds on this row">Gap</th>
     </tr>`;
 
-  document.querySelector("#sectorCmpTable tbody").innerHTML = rows.map(r => `
+  document.querySelector("#expCmpTable tbody").innerHTML = rows.map(r => `
     <tr>
       <td><span class="legend-swatch" style="display:inline-block;background:${swatch(r.key)};margin-right:7px;"></span>${r.key}</td>
       ${r.vals.map(v => `<td class="num">${cell(v)}</td>`).join("")}
@@ -2721,7 +2744,7 @@ function renderSectorCompareChart(res, month) {
     </tr>`).join("");
 
   const totals = columns.map((_, i) => rows.reduce((t, r) => t + r.vals[i], 0));
-  document.querySelector("#sectorCmpTable tfoot").innerHTML = `
+  document.querySelector("#expCmpTable tfoot").innerHTML = `
     <tr><th>Total</th>
       ${totals.map(t => `<th style="text-align:right;">${t.toFixed(1)}%</th>`).join("")}
       <th></th>
@@ -2746,7 +2769,7 @@ function renderSectorCompareChart(res, month) {
       + `${dropped.length === 1 ? "it is" : "they are"} not shown.`);
   }
 
-  if (sectorCmpEquityOnly) {
+  if (expCmpEquityOnly) {
     // the denominator changed, and a reader comparing these against the card above has to
     // be told why the same fund now reads differently
     bits.push("Each column is a share of that fund's own equity book, not of the fund, so "
@@ -2754,6 +2777,10 @@ function renderSectorCompareChart(res, month) {
       + "tilt. Cash and fixed income are left out of both the figures and the base. "
       + "Untick <strong>Equities only</strong> for shares of the whole fund, which is what "
       + "the Exposure Breakdown card above shows.");
+    if (!bySector) {
+      bits.push("So each column reads as where that fund's equity trades, not how much "
+        + "equity it holds \u2014 the Allocation tab answers that.");
+    }
     const short = columns.filter(c => c.unitemised > 0.05);
     if (short.length) {
       bits.push("Left out of the base entirely: "
@@ -2768,12 +2795,23 @@ function renderSectorCompareChart(res, month) {
         + `total without listing the positions behind it \u2014 `
         + short.map(c => `${shortFundLabel(c.fund)} ${c.unitemised.toFixed(1)}%`).join(", ")
         + ". It is shown as its own row rather than left out, so every column reaches 100 "
-        + "and that fund's sectors are not quietly a share of a smaller book than its "
-        + "neighbour's.");
+        + `and that fund's ${bySector ? "sectors" : "currencies"} are not quietly a share of `
+        + "a smaller book than its neighbour's.");
     }
   }
 
-  const unplaced = columns.filter(c => (c.unclassified || []).length);
+  // Cash is reported whole rather than by currency, which is the one place this card and
+  // the engine underneath it deliberately part company; the single-fund card says the same.
+  if (!bySector) {
+    bits.push("<strong>Cash</strong> and <strong>Fixed Income</strong> are shown whole "
+      + "rather than split by currency, and every currency row is the equity trading in it "
+      + "with that currency's cash and bonds taken out \u2014 otherwise the rand row would "
+      + "count the same rand twice. Step 3 of the Allocation tab lists cash line by line. "
+      + "A trading currency is not where the revenue is earned; the look-through on the "
+      + "Allocation tab is what answers that.");
+  }
+
+  const unplaced = bySector ? columns.filter(c => (c.unclassified || []).length) : [];
   if (unplaced.length) {
     bits.push("Positions with no GICS sector yet: "
       + unplaced.map(c => `${shortFundLabel(c.fund)} ${c.unclassified.length}`).join(", ")
@@ -2781,13 +2819,19 @@ function renderSectorCompareChart(res, month) {
       + "is where to set them.");
   }
 
-  const note = document.getElementById("sectorCmpNote");
+  const note = document.getElementById("expCmpNote");
   note.innerHTML = bits.join(" ");
   note.style.display = bits.length ? "block" : "none";
 }
 
-document.getElementById("sectorCmpMonth").addEventListener("change", renderSectorCompare);
-document.getElementById("sectorCmpEquityOnly").addEventListener("change", renderSectorCompare);
+document.querySelectorAll("#expCmpBySeg button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    expCmpBy = btn.dataset.val;
+    renderExposureCompare();
+  });
+});
+document.getElementById("expCmpMonth").addEventListener("change", renderExposureCompare);
+document.getElementById("expCmpEquityOnly").addEventListener("change", renderExposureCompare);
 
 /* ---------- Trading Activity (from saved trade history) ---------- */
 // Cash and money-market flows dwarf the equity/bond trading Megan presents on, so they're
@@ -3233,7 +3277,7 @@ function renderAll() {
   renderActiveShareSection();
   renderAttributionSection();
   renderBreakdownSection();
-  renderSectorCompare();
+  renderExposureCompare();
   renderHoldingsSections();
   renderFundCompare();
   renderTradeActivitySection();
@@ -3587,7 +3631,7 @@ async function handleGicsUpload(file) {
     const res = await importGicsFromFile(file);
     renderGicsSourceList();
     renderBreakdownSection();
-    renderSectorCompare();
+    renderExposureCompare();
     showToast(`GICS sectors loaded — ${res.securities} securities`);
     // a row without a sector is a security the sector split cannot place, and it will show
     // up as "Not classified" on the chart. Better to hear it now than wonder later.
@@ -3632,6 +3676,6 @@ function renderGicsSourceList() {
     clearGicsSource();
     renderGicsSourceList();
     renderBreakdownSection();
-    renderSectorCompare();
+    renderExposureCompare();
   });
 }

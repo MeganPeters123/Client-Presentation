@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aylett & Co — AUM Dashboard</title>
-<link rel="stylesheet" href="css/style.css?v=ec520d06">
+<link rel="stylesheet" href="css/style.css?v=45b74a1c">
 </head>
 <body>
 
@@ -631,17 +631,22 @@
     </div>
   </div>
 
-  <!-- Several funds by GICS sector. data-no-export: see fundCmpCard. -->
-  <div id="sectorCmpCard" data-tab="exposure" class="card" style="display:none;" data-no-export>
+  <!-- Several funds by trading currency or GICS sector, the same two cuts as the
+       breakdown card above. data-no-export: see fundCmpCard. -->
+  <div id="expCmpCard" data-tab="exposure" class="card" style="display:none;" data-no-export>
     <div class="card-head">
       <div>
-        <div class="card-title">Compare sectors</div>
-        <div class="card-subtitle" id="sectorCmpSubtitle">Which sectors each mandate leans into</div>
+        <div class="card-title">Compare exposure</div>
+        <div class="card-subtitle" id="expCmpSubtitle">The same two cuts as above, across several funds at once</div>
       </div>
       <div class="funds-controls">
-        <select id="sectorCmpMonth" title="The date to compare at"></select>
+        <select id="expCmpMonth" title="The date to compare at"></select>
+        <div class="seg" id="expCmpBySeg">
+          <button type="button" class="active" data-val="ccy" title="The currency each equity position trades in">Currency</button>
+          <button type="button" data-val="sector" title="The GICS sector of each equity position">Sector</button>
+        </div>
         <label class="inline-check" title="Show each sector as a share of that fund's equity book rather than of its whole value, so a balanced fund and an equity fund can be compared on tilt">
-          <input type="checkbox" id="sectorCmpEquityOnly"> Equities only
+          <input type="checkbox" id="expCmpEquityOnly"> Equities only
         </label>
       </div>
     </div>
@@ -651,24 +656,24 @@
         <span class="step-num">1</span>
         <div>
           <div class="step-title">Which funds</div>
-          <div class="step-sub" id="sectorCmpChipsSub">Pick two to four. The same pick as the other comparison cards.</div>
+          <div class="step-sub" id="expCmpChipsSub">Pick two to four. The same pick as the other comparison cards.</div>
         </div>
       </div>
-      <div id="sectorCmpChips" class="chip-row"></div>
+      <div id="expCmpChips" class="chip-row"></div>
     </div>
 
-    <div id="sectorCmpEmpty" class="empty-hint">Pick at least two funds to compare.</div>
+    <div id="expCmpEmpty" class="empty-hint">Pick at least two funds to compare.</div>
 
-    <div id="sectorCmpBody" style="display:none;">
+    <div id="expCmpBody" style="display:none;">
       <div class="flow-step">
         <div class="step-head">
           <span class="step-num">2</span>
           <div>
-            <div class="step-title">Sector by sector</div>
-            <div class="step-sub" id="sectorCmpChartSub">One bar per fund, widest disagreement first</div>
+            <div class="step-title" id="expCmpChartTitle">Side by side</div>
+            <div class="step-sub" id="expCmpChartSub">One bar per fund, widest disagreement first</div>
           </div>
         </div>
-        <div class="chart-wrap" style="height:520px;"><canvas id="sectorCmpChart"></canvas></div>
+        <div class="chart-wrap" style="height:520px;"><canvas id="expCmpChart"></canvas></div>
       </div>
 
       <div class="flow-step">
@@ -676,17 +681,17 @@
           <span class="step-num">3</span>
           <div>
             <div class="step-title">The same figures</div>
-            <div class="step-sub" id="sectorCmpTableSub">Read off rather than estimated from the bars</div>
+            <div class="step-sub" id="expCmpTableSub">Read off rather than estimated from the bars</div>
           </div>
         </div>
         <div class="table-scroll">
-          <table class="data-table" id="sectorCmpTable">
+          <table class="data-table" id="expCmpTable">
             <thead></thead>
             <tbody></tbody>
             <tfoot></tfoot>
           </table>
         </div>
-        <div class="gap-note" id="sectorCmpNote" style="display:none;"></div>
+        <div class="gap-note" id="expCmpNote" style="display:none;"></div>
       </div>
     </div>
   </div>
@@ -1244,13 +1249,13 @@
 <script src="js/data.js?v=aa90985f"></script>
 <script src="js/holdings.js?v=619cd99d"></script>
 <script src="js/history.js?v=5ad96d12"></script>
-<script src="js/lookthrough.js?v=65a8592a"></script>
+<script src="js/lookthrough.js?v=999a82a3"></script>
 <script src="js/cloud.js?v=227f1542"></script>
 <script src="js/activeshare.js?v=87ff88a8"></script>
 <script src="js/attribution.js?v=5a4f9188"></script>
 <script src="js/charts.js?v=cc51f2e1"></script>
 <script src="js/tabs.js?v=b78e3903"></script>
-<script src="js/app.js?v=6c505727"></script>
+<script src="js/app.js?v=37175326"></script>
 <script src="js/export.js?v=c93eaddd"></script>
 </body>
 </html>
