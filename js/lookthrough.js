@@ -424,6 +424,70 @@ function computeCustodianAllocation(fund, monthKey) {
   return buckets;
 }
 
+/** The month a fund actually has, at or before the one asked for.
+ *
+ *  No age limit, matching computeLookThrough's own walk -- a fund that stopped reporting in
+ *  March still has a March allocation, and refusing to show it would leave a blank column
+ *  where the honest answer is "March". How far behind it is, is the caller's to say. */
+function allocationMonthAtOrBefore(fund, monthKey) {
+  const snap = getFundSnapshotAtOrBefore(fund, monthKey, null);
+  return snap ? snap.period : null;
+}
+
+/** Several funds' allocation at one date, both bases, ready to stack.
+ *
+ *  These mandates are run against one house view, so the question the book raises is not
+ *  what each fund holds but how differently the same view has been expressed -- which is a
+ *  comparison of weights, not of values, and so of bars rather than of pies.
+ *
+ *  Both bases come back on every column because they cost nothing extra: computeLookThrough
+ *  builds `listed` from the same walk as `buckets`, so the two sides of a column see exactly
+ *  the same positions and the only thing that differs between them is the revenue split.
+ *  Reading the custodian's segments separately for the reported side would reintroduce the
+ *  disagreement the allocation card already had to fix once.
+ *
+ *  A fund with nothing saved at or before the date is dropped rather than drawn empty; the
+ *  caller is told which, so a comparison of three funds is never silently shown as two. */
+function computeAllocationComparison(funds, monthKey, { expandFunds = true } = {}) {
+  const columns = (funds || []).map(fund => {
+    const month = allocationMonthAtOrBefore(fund, monthKey);
+    if (!month) return null;
+    const lt = computeLookThrough(fund, month, { expandFunds });
+    if (!lt) return null;
+    return {
+      fund,
+      month,
+      lookthrough: displayBuckets(lt.buckets),
+      listed: displayBuckets(lt.listed, LISTED_DISPLAY),
+      coverage: lt.coverage,
+      expanded: lt.expanded || [],
+      unresolvedFunds: lt.unresolvedFunds || []
+    };
+  }).filter(Boolean);
+
+  const dropped = (funds || []).filter(f => !columns.some(c => c.fund === f));
+  return { columns, dropped };
+}
+
+/** One basis of a comparison as rows, widest disagreement first.
+ *
+ *  A bucket every fund leaves empty is left out entirely rather than drawn as a row of
+ *  dashes. The noise floor is a magnitude, not a value: an overdrawn cash balance is a real
+ *  negative weight and belongs in the table even though the bar cannot draw it. */
+function allocationComparisonRows(columns, basis) {
+  const side = basis === "listed" ? "listed" : "lookthrough";
+  return ALLOCATION_ORDER
+    .filter(b => columns.some(c => Math.abs(c[side][b] || 0) > 0.005))
+    .map(b => {
+      const vals = columns.map(c => c[side][b] || 0);
+      return {
+        bucket: b,
+        vals,
+        spread: Math.max(...vals) - Math.min(...vals)
+      };
+    });
+}
+
 /** Look-through allocation for one fund and month, as percentages of that fund.
  *
  *  Returns { buckets, positions, expanded, unresolvedFunds, coverage }. `positions` is every

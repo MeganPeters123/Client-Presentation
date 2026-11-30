@@ -248,7 +248,10 @@ function themed(hex) {
   return onDarkSurface() ? (CHART_DARK[String(hex).toLowerCase()] || hex) : hex;
 }
 
-let lookThroughChartInstance = null;
+// One chart per canvas. The look-through card and the fund comparison draw the same
+// stacked bar on different canvases, and a single instance variable would have had the
+// second render destroy the first card's chart out from under it.
+const stackedAllocationCharts = new Map();
 
 /** Two stacked bars — listed vs looked-through — so the reallocation is the story.
  *  bars: [{ label, buckets }]; order: the stacking order across both bars. */
@@ -326,9 +329,12 @@ const barSegmentLabels = {
   }
 };
 
-function renderLookThroughChart(bars, order) {
-  const ctx = document.getElementById("lookThroughChart").getContext("2d");
-  if (lookThroughChartInstance) lookThroughChartInstance.destroy();
+function renderStackedAllocationBars(canvasId, bars, order, { staleBars = null } = {}) {
+  const el = document.getElementById(canvasId);
+  if (!el) return;
+  const ctx = el.getContext("2d");
+  const prev = stackedAllocationCharts.get(canvasId);
+  if (prev) prev.destroy();
   const ink2 = cssVar("--ink-2");
 
   const datasets = order.map((key, i) => ({
@@ -341,7 +347,16 @@ function renderLookThroughChart(bars, order) {
     borderSkipped: false
   })).filter(d => d.data.some(v => v > 0.005));
 
-  lookThroughChartInstance = new Chart(ctx, {
+  // How far below zero the drawing actually goes. Taken from `datasets` rather than from
+  // `bars` so it matches what is on the canvas: a bucket that is negative in every bar has
+  // already been filtered out above, and reserving room for it would be reserving room for
+  // something nobody can see. Rounded down to a multiple of five so the ticks stay round
+  // and the zero line survives.
+  const negFloor = Math.min(0, ...bars.map((_, i) =>
+    datasets.reduce((t, d) => t + Math.min(0, d.data[i] || 0), 0)));
+  const yMin = negFloor < 0 ? Math.floor(negFloor / 5) * 5 : 0;
+
+  stackedAllocationCharts.set(canvasId, new Chart(ctx, {
     type: "bar",
     data: { labels: bars.map(b => b.label), datasets },
     options: {
@@ -354,15 +369,29 @@ function renderLookThroughChart(bars, order) {
         barSegmentLabels: {}
       },
       scales: {
-        x: { stacked: true, ticks: { color: ink2, font: { size: 12 } }, grid: { color: "transparent" } },
+        // A bar compared at a date of its own turns its whole label red, the same signal the
+        // comparison table gives that column. Chart.js colours a tick as a unit, so the name
+        // goes red with the date -- which is the right emphasis anyway: it is the fund that
+        // is out of step, not merely the caption underneath it.
+        x: { stacked: true, grid: { color: "transparent" },
+             ticks: { font: { size: 12 },
+                      color: staleBars
+                        ? ctx => (staleBars.has(ctx.index) ? cssVar("--bad") : ink2)
+                        : ink2 } },
         // no gridlines: every segment carries its own figure, so the lines were ruling
         // through labelled blocks to help read a value nobody has to read off the axis
-        y: { stacked: true, max: 100, ticks: { color: ink2, callback: v => v + "%" },
+        y: { stacked: true, min: yMin, max: 100,
+             ticks: { color: ink2, callback: v => v + "%" },
              grid: { display: false }, border: { display: false } }
       }
     },
     plugins: [barSegmentLabels]
-  });
+  }));
+}
+
+/** The look-through card's own pair of bars: listed against looked-through. */
+function renderLookThroughChart(bars, order) {
+  renderStackedAllocationBars("lookThroughChart", bars, order);
 }
 
 /* Rand exposure is the number Megan's audience looks for first, so ZAR keeps the SA green
@@ -662,7 +691,8 @@ function destroyCharts() {
   if (allocationChartInstance) { allocationChartInstance.destroy(); allocationChartInstance = null; }
   if (fundTrendChartInstance) { fundTrendChartInstance.destroy(); fundTrendChartInstance = null; }
   if (tradeActivityChartInstance) { tradeActivityChartInstance.destroy(); tradeActivityChartInstance = null; }
-  if (lookThroughChartInstance) { lookThroughChartInstance.destroy(); lookThroughChartInstance = null; }
+  stackedAllocationCharts.forEach(c => c.destroy());
+  stackedAllocationCharts.clear();
   if (breakdownChartInstance) { breakdownChartInstance.destroy(); breakdownChartInstance = null; }
   if (activeShareChartInstance) { activeShareChartInstance.destroy(); activeShareChartInstance = null; }
   Object.keys(pieInstances).forEach(k => { pieInstances[k].destroy(); delete pieInstances[k]; });

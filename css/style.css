@@ -375,10 +375,15 @@ table.data-table td.attr-strong{ font-weight:650; }
 .cmp-chip:disabled{ opacity:.4; cursor:not-allowed; }
 .cmp-chip:disabled:hover{ color:var(--ink-2); border-color:var(--border); }
 
-/* the gap column carries the sort, so it reads as the point of the table */
-#fundCmpTable td.gap{ font-weight:650; color:var(--ink); }
+/* the gap column carries the sort, so it reads as the point of the table. Both comparison
+   tables share these -- holdings against holdings and allocation against allocation are the
+   same table with different rows, and they should not drift apart visually. */
+#fundCmpTable td.gap,
+#allocCmpTable td.gap{ font-weight:650; color:var(--ink); }
 #fundCmpTable td.absent{ color:var(--ink-muted); }
 
 /* a column compared at its own date, because that fund has nothing on the chosen month */
-#fundCmpTable th .col-asof{ font-weight:400; font-size:10.5px; color:var(--ink-muted); margin-top:1px; }
-#fundCmpTable th .col-asof.stale{ color:var(--bad); }
+#fundCmpTable th .col-asof,
+#allocCmpTable th .col-asof{ font-weight:400; font-size:10.5px; color:var(--ink-muted); margin-top:1px; }
+#fundCmpTable th .col-asof.stale,
+#allocCmpTable th .col-asof.stale{ color:var(--bad); }

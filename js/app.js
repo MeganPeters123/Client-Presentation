@@ -174,6 +174,7 @@ async function handleSaIncomeUpload(file) {
     const res = await importSaIncFromFile(file);
     renderSaIncomeSourceList();
     renderLookThroughSection();
+    renderAllocationCompare();
     // blank cells count as 0% SA by ruling, so say how many were read that way rather than
     // letting a half-filled tab look fully researched
     const blanks = (res.blankAsZero || []).length;
@@ -249,6 +250,7 @@ function renderSaIncomeSourceList() {
     else Object.keys(saIncStore.listing).forEach(t => setListingOverride(t, null));
     renderSaIncomeSourceList();
     renderLookThroughSection();
+    renderAllocationCompare();
   }));
 }
 
@@ -537,6 +539,7 @@ async function handleIndexWeightsUpload(file) {
     // figures and the note it had before the upload — a fund reading 84.2% equity and
     // 13.9% cash, still asking for the weights that were by then loaded.
     renderLookThroughSection();
+    renderAllocationCompare();
     showToast(`Index weights loaded — ${res.months} months, ${res.indices.join(", ")}`);
   } catch (err) {
     console.error(err);
@@ -574,6 +577,7 @@ function renderIndexWeightsSourceList() {
     renderIndexWeightsSourceList();
     renderActiveShareSection();
     renderLookThroughSection();   // the allocation unsizes its futures again
+    renderAllocationCompare();
   });
 }
 
@@ -1413,6 +1417,8 @@ document.getElementById("lookThroughExpand").addEventListener("change", () => {
 });
 // the breakdown card reads the same in-house fund setting, so it has to follow it
 document.getElementById("lookThroughExpand").addEventListener("change", renderBreakdownSection);
+// and the allocation comparison, which looks through the same funds the same way
+document.getElementById("lookThroughExpand").addEventListener("change", renderAllocationCompare);
 
 /** Steps 2 and 3 of the allocation card. The card itself is shown or hidden by
  *  renderAllocationSection, which owns the fund and period selectors both steps read, so
@@ -1676,7 +1682,9 @@ function renderLookThroughPositions(positions) {
       <th></th>
     </tr>`;
 
-  const refresh = () => { renderSaIncomeSourceList(); renderLookThroughSection(); };
+  const refresh = () => {
+    renderSaIncomeSourceList(); renderLookThroughSection(); renderAllocationCompare();
+  };
   tbody.querySelectorAll(".sainc-input").forEach(input => {
     input.addEventListener("change", () => {
       const raw = input.value.trim();
@@ -2186,6 +2194,34 @@ function shortFundLabel(fund) {
   return f.trim() || String(fund || "");
 }
 
+/** The fund chips, drawn into whichever card asked for them.
+ *
+ *  Both comparison cards read and write one pick, `fundCmpPick`, so choosing the funds on
+ *  Holdings chooses them on Allocation too -- it is one question asked of two cuts, and
+ *  picking twice would mean the two cards could disagree about what is being compared.
+ *  A click therefore re-renders both; whichever is hidden costs a few microseconds.
+ *
+ *  Returns whether the pick is at its cap, which is the one thing each card words itself. */
+function renderCmpChips(containerId, funds) {
+  const atCap = fundCmpPick.length >= FUND_CMP_MAX;
+  const chips = document.getElementById(containerId);
+  if (!chips) return atCap;
+  chips.innerHTML = funds.map(f => {
+    const on = fundCmpPick.includes(f);
+    return `<button type="button" class="cmp-chip${on ? " on" : ""}" data-fund="${escAttr(f)}"`
+      + `${!on && atCap ? " disabled" : ""} title="${escAttr(f)}">${shortFundLabel(f)}</button>`;
+  }).join("");
+  chips.querySelectorAll(".cmp-chip").forEach(b => b.addEventListener("click", () => {
+    const f = b.dataset.fund;
+    if (fundCmpPick.includes(f)) fundCmpPick = fundCmpPick.filter(x => x !== f);
+    else if (fundCmpPick.length < FUND_CMP_MAX) fundCmpPick = fundCmpPick.concat(f);
+    saveFundCmpPick();
+    renderFundCompare();
+    renderAllocationCompare();
+  }));
+  return atCap;
+}
+
 function renderFundCompare() {
   const card = document.getElementById("fundCmpCard");
   if (!card) return;
@@ -2202,20 +2238,7 @@ function renderFundCompare() {
   monthSel.innerHTML = months.map(m => `<option value="${m}">${monthLabelFromKey(m)}</option>`).join("");
   monthSel.value = months.includes(prev) ? prev : months[0];
 
-  const chips = document.getElementById("fundCmpChips");
-  const atCap = fundCmpPick.length >= FUND_CMP_MAX;
-  chips.innerHTML = funds.map(f => {
-    const on = fundCmpPick.includes(f);
-    return `<button type="button" class="cmp-chip${on ? " on" : ""}" data-fund="${escAttr(f)}"`
-      + `${!on && atCap ? " disabled" : ""} title="${escAttr(f)}">${shortFundLabel(f)}</button>`;
-  }).join("");
-  chips.querySelectorAll(".cmp-chip").forEach(b => b.addEventListener("click", () => {
-    const f = b.dataset.fund;
-    if (fundCmpPick.includes(f)) fundCmpPick = fundCmpPick.filter(x => x !== f);
-    else if (fundCmpPick.length < FUND_CMP_MAX) fundCmpPick = fundCmpPick.concat(f);
-    saveFundCmpPick();
-    renderFundCompare();
-  }));
+  const atCap = renderCmpChips("fundCmpChips", funds);
   document.getElementById("fundCmpChipsSub").textContent = atCap
     ? "Four is the most that fits a readable table \u2014 unpick one to swap. Internal only; this block has no export button."
     : "Pick two to four. Internal only \u2014 this block has no export button.";
@@ -2373,6 +2396,204 @@ function renderFundCompareTable(res, month, dropped) {
     const el = document.getElementById(id);
     if (el) el.addEventListener("change", renderFundCompare);
   });
+
+/* ---------- Compare allocations ----------
+ *
+ * The card above compares what several funds hold. This compares how they are allocated,
+ * which is the same question at a coarser grain and the one a client actually asks: these
+ * mandates are run against one house view, so a 9-point difference in SA equity is either
+ * a deliberate difference in mandate or something nobody meant.
+ *
+ * Bars rather than pies because the comparison is across funds, not within one: a reader
+ * can follow a band along a row of bars, and cannot follow a wedge around a row of pies.
+ * Each bar stacks to its own 100%, so what is being compared is shape, not size -- these
+ * funds are not all reported in the same currency and nothing here converts anything.
+ */
+
+let allocCmpBasis = "lookthrough";
+
+function renderAllocationCompare() {
+  const card = document.getElementById("allocCmpCard");
+  if (!card) return;
+  const funds = listFundsWithHoldings();
+  // one fund cannot be compared with anything, so the card stays out of the way entirely
+  if (funds.length < 2) { card.style.display = "none"; return; }
+  card.style.display = "block";
+
+  fundCmpPick = fundCmpPick.filter(f => funds.includes(f));
+
+  const monthSel = document.getElementById("allocCmpMonth");
+  const months = listAllPeriodMonths();
+  const prev = monthSel.value;
+  monthSel.innerHTML = months.map(m => `<option value="${m}">${monthLabelFromKey(m)}</option>`).join("");
+  monthSel.value = months.includes(prev) ? prev : months[0];
+
+  // A look-through with no researched split is not a neutral reading of the book: every
+  // share counts as 0% SA, so the whole equity block lands in Global Equity and the bars
+  // would show four funds agreeing about something none of them has been asked. Until the
+  // revenue split is loaded the comparison is the custodian's own classification, and the
+  // toggle that offers the other reading is not shown at all.
+  const counts = saIncCounts();
+  const haveLT = !!(counts.tickers || counts.manual);
+  const seg = document.getElementById("allocCmpBasis");
+  seg.style.display = haveLT ? "" : "none";
+  if (!haveLT) allocCmpBasis = "listed";
+  seg.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("active", b.dataset.basis === allocCmpBasis));
+
+  const atCap = renderCmpChips("allocCmpChips", funds);
+  document.getElementById("allocCmpChipsSub").textContent = atCap
+    ? "Four is the most that fits a readable bar \u2014 unpick one to swap. The same pick as Compare funds on the Holdings tab."
+    : "Pick two to four. The same pick as Compare funds on the Holdings tab.";
+
+  const empty = document.getElementById("allocCmpEmpty");
+  const body = document.getElementById("allocCmpBody");
+  const subtitle = document.getElementById("allocCmpSubtitle");
+  const stop = msg => {
+    empty.textContent = msg;
+    empty.style.display = "block";
+    body.style.display = "none";
+  };
+
+  if (fundCmpPick.length < 2) {
+    subtitle.textContent = "The same house view, as each mandate expresses it";
+    stop(fundCmpPick.length ? "Pick one more fund to compare against."
+                            : "Pick at least two funds to compare.");
+    return;
+  }
+
+  const month = monthSel.value;
+  // the same in-house fund treatment as the allocation and breakdown cards, so no two
+  // cards on this tab can disagree about whether a fund holding is a line or its contents
+  const expandFunds = document.getElementById("lookThroughExpand").value === "expand";
+  const res = computeAllocationComparison(fundCmpPick, month, { expandFunds });
+
+  if (res.columns.length < 2) {
+    stop(`Nothing saved at or before ${monthLabelFromKey(month)} for `
+      + `${res.dropped.join(" or ")}, so there is nothing to compare at that date.`);
+    return;
+  }
+  empty.style.display = "none";
+  body.style.display = "block";
+
+  renderAllocationCompareChart(res, month);
+}
+
+function renderAllocationCompareChart(res, month) {
+  const { columns, dropped } = res;
+  const rows = allocationComparisonRows(columns, allocCmpBasis);
+
+  document.getElementById("allocCmpSubtitle").textContent =
+    columns.map(c => shortFundLabel(c.fund)).join("  vs  ")
+    + ` \u2014 ${monthLabelFromKey(month)}`
+    + (allocCmpBasis === "listed" ? ", as reported" : ", looked through");
+
+  // A column behind the chosen month carries its own date in its bar label rather than
+  // only in the note underneath -- eight months of drift between two bars is not a
+  // difference in mandate, and a reader comparing them has to be told at the bars.
+  //
+  // The name is cut to what an axis tick can hold without running under its neighbour's.
+  // Four bars leave about a quarter of the width each, and one of these funds is called
+  // BCI BEST BLEND SPECIALIST EQUITY FUND. The table below carries the name in full.
+  const axisLabel = f => {
+    const s = shortFundLabel(f);
+    return s.length > 24 ? s.slice(0, 23).trimEnd() + "\u2026" : s;
+  };
+  const staleBars = new Set();
+  const label = (c, i) => {
+    const behind = c.month !== month ? monthsBetween(c.month, month) : 0;
+    if (behind > MAX_CARRY_FORWARD_MONTHS) staleBars.add(i);
+    return behind ? [axisLabel(c.fund), monthLabelFromKey(c.month)] : axisLabel(c.fund);
+  };
+  const side = allocCmpBasis === "listed" ? "listed" : "lookthrough";
+  const bars = columns.map((c, i) => ({ label: label(c, i), buckets: c[side] }));
+  renderStackedAllocationBars("allocCmpChart", bars, ALLOCATION_ORDER, { staleBars });
+
+  document.getElementById("allocCmpChartSub").textContent = allocCmpBasis === "listed"
+    ? "As the custodian classified it \u2014 each bar stacked to its own 100%"
+    : "Equity split by where the revenue is earned \u2014 each bar stacked to its own 100%";
+
+  // ---- the table, widest disagreement first
+  const colorFor = k => themed(LOOKTHROUGH_COLORS[k] || "#b7b7b9");
+  // one decimal's worth, not a tenth of it: a weight that would print as "0.0%" or, worse,
+  // "-0.0%" is not a figure this column can carry, so the row shows a dash there instead.
+  // The Gap column and the total below still use the true value.
+  const cell = v => (Math.abs(v) >= 0.05 ? v.toFixed(1) + "%" : "\u2014");
+  const sorted = rows.slice().sort((a, b) => b.spread - a.spread);
+
+  document.querySelector("#allocCmpTable thead").innerHTML = `
+    <tr><th>Category</th>
+      ${columns.map(c => {
+        const behind = c.month !== month ? monthsBetween(c.month, month) : 0;
+        const stale = behind > MAX_CARRY_FORWARD_MONTHS;
+        const asOf = behind
+          ? `<div class="col-asof${stale ? " stale" : ""}">${monthLabelFromKey(c.month)}</div>`
+          : "";
+        return `<th style="text-align:right;" title="${escAttr(c.fund)}">`
+          + `${shortFundLabel(c.fund)}${asOf}</th>`;
+      }).join("")}
+      <th style="text-align:right;" title="The widest difference between any two funds on this row">Gap</th>
+    </tr>`;
+
+  document.querySelector("#allocCmpTable tbody").innerHTML = sorted.map(r => `
+    <tr>
+      <td><span class="legend-swatch" style="display:inline-block;background:${colorFor(r.bucket)};margin-right:7px;"></span>${r.bucket}</td>
+      ${r.vals.map(v => `<td class="num">${cell(v)}</td>`).join("")}
+      <td class="num gap">${r.spread.toFixed(1)}</td>
+    </tr>`).join("");
+
+  // Each column totals its own book. A bar that does not reach 100 is a fund whose
+  // segments do not add up, which is worth seeing rather than hiding behind a scaled bar.
+  const totals = columns.map((c, i) => rows.reduce((t, r) => t + r.vals[i], 0));
+  document.querySelector("#allocCmpTable tfoot").innerHTML = `
+    <tr><th>Total</th>
+      ${totals.map(t => `<th style="text-align:right;">${t.toFixed(1)}%</th>`).join("")}
+      <th></th>
+    </tr>`;
+
+  // ---- the note: only what the bars cannot say for themselves
+  const bits = [];
+  const behind = columns.filter(c => c.month !== month);
+  if (behind.length) {
+    const stale = behind.filter(c => monthsBetween(c.month, month) > MAX_CARRY_FORWARD_MONTHS);
+    bits.push(`<strong>Not every bar is ${monthLabelFromKey(month)}.</strong> `
+      + behind.map(c => `${escAttr(c.fund)} is compared at ${monthLabelFromKey(c.month)}, `
+        + "its most recent saved month").join("; ") + "."
+      + (stale.length
+        ? ` ${stale.length === 1 ? "That bar is" : "Those bars are"} more than `
+          + `${MAX_CARRY_FORWARD_MONTHS} months behind the rest, so most of what the gap `
+          + `shows is time rather than a difference in mandate.`
+        : ""));
+  }
+  if (dropped.length) {
+    bits.push(`Nothing saved at or before this date for ${dropped.join(" or ")}, so `
+      + `${dropped.length === 1 ? "it is" : "they are"} not shown.`);
+  }
+  if (allocCmpBasis !== "listed") {
+    const worst = columns.slice().sort((a, b) => a.coverage - b.coverage)[0];
+    bits.push(`Weights only, each bar to its own 100% \u2014 the funds are not all reported `
+      + `in the same currency, so a bar of values would be adding rand to dollars. `
+      + `Researched revenue split covers `
+      + columns.map(c => `${shortFundLabel(c.fund)} ${c.coverage.toFixed(0)}%`).join(", ")
+      + ` of equity; what is not researched counts as 0% SA, so `
+      + `${shortFundLabel(worst.fund)} in particular reads more global than it may be.`);
+  } else {
+    bits.push("Weights only, each bar to its own 100% \u2014 the funds are not all reported "
+      + "in the same currency, so a bar of values would be adding rand to dollars.");
+  }
+
+  const note = document.getElementById("allocCmpNote");
+  note.innerHTML = bits.join(" ");
+  note.style.display = bits.length ? "block" : "none";
+}
+
+document.querySelectorAll("#allocCmpBasis button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    allocCmpBasis = btn.dataset.basis;
+    renderAllocationCompare();
+  });
+});
+document.getElementById("allocCmpMonth").addEventListener("change", renderAllocationCompare);
 
 /* ---------- Trading Activity (from saved trade history) ---------- */
 // Cash and money-market flows dwarf the equity/bond trading Megan presents on, so they're
@@ -2814,6 +3035,7 @@ function renderAll() {
   renderIndexWeightsSourceList();
   renderAttributionSourceList();
   renderLookThroughSection();
+  renderAllocationCompare();
   renderActiveShareSection();
   renderAttributionSection();
   renderBreakdownSection();

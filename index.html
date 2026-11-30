@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aylett & Co — AUM Dashboard</title>
-<link rel="stylesheet" href="css/style.css?v=00132075">
+<link rel="stylesheet" href="css/style.css?v=04dac1e8">
 </head>
 <body>
 
@@ -331,6 +331,67 @@
             </table>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Several funds' allocation at one date. data-no-export: see fundCmpCard below. -->
+  <div id="allocCmpCard" data-tab="allocation" class="card" style="display:none;" data-no-export>
+    <div class="card-head">
+      <div>
+        <div class="card-title">Compare allocations</div>
+        <div class="card-subtitle" id="allocCmpSubtitle">The same house view, as each mandate expresses it</div>
+      </div>
+      <div class="funds-controls">
+        <select id="allocCmpMonth" title="The date to compare at"></select>
+        <div class="seg" id="allocCmpBasis">
+          <button type="button" class="active" data-basis="lookthrough" title="Equity split by where the revenue is earned">Look-through</button>
+          <button type="button" data-basis="listed" title="As the custodian classified it">As reported</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="step-head">
+        <span class="step-num">1</span>
+        <div>
+          <div class="step-title">Which funds</div>
+          <div class="step-sub" id="allocCmpChipsSub">Pick two to four. The same pick as Compare funds on the Holdings tab.</div>
+        </div>
+      </div>
+      <div id="allocCmpChips" class="chip-row"></div>
+    </div>
+
+    <div id="allocCmpEmpty" class="empty-hint">Pick at least two funds to compare.</div>
+
+    <div id="allocCmpBody" style="display:none;">
+      <div class="flow-step">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <div>
+            <div class="step-title">Side by side</div>
+            <div class="step-sub" id="allocCmpChartSub">Each bar is one fund, stacked to its own 100%</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height:420px;"><canvas id="allocCmpChart"></canvas></div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <div>
+            <div class="step-title">Where they differ</div>
+            <div class="step-sub" id="allocCmpTableSub">Widest gap first, so what they disagree about is at the top</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="allocCmpTable">
+            <thead></thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+        </div>
+        <div class="gap-note" id="allocCmpNote" style="display:none;"></div>
       </div>
     </div>
   </div>
@@ -1123,13 +1184,13 @@
 <script src="js/data.js?v=aa90985f"></script>
 <script src="js/holdings.js?v=619cd99d"></script>
 <script src="js/history.js?v=5ad96d12"></script>
-<script src="js/lookthrough.js?v=e431cd29"></script>
+<script src="js/lookthrough.js?v=4051045f"></script>
 <script src="js/cloud.js?v=227f1542"></script>
 <script src="js/activeshare.js?v=87ff88a8"></script>
 <script src="js/attribution.js?v=5a4f9188"></script>
-<script src="js/charts.js?v=b31600c0"></script>
+<script src="js/charts.js?v=40906c58"></script>
 <script src="js/tabs.js?v=b78e3903"></script>
-<script src="js/app.js?v=81aed424"></script>
+<script src="js/app.js?v=eb068813"></script>
 <script src="js/export.js?v=c93eaddd"></script>
 </body>
 </html>
