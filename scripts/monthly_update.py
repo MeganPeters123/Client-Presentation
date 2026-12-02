@@ -1,7 +1,9 @@
 """The month's dashboard refresh, as one run.
 
 Rebuilds the holdings history and the trade activity into the file the dashboard imports,
-in that order, after showing what it is about to do and asking.
+then pushes the two inputs that are files on disk rather than things people type — the SA
+revenue split and the month-end index weights — in that order, after showing what it is
+about to do and asking.
 
 Why it exists: the two builds have to be run together and in a particular way. The holdings
 build takes a month range and writes exactly that range, so asking it for one month replaces
@@ -103,8 +105,16 @@ def main() -> int:
         print("\nThe check failed. Nothing was written.")
         return 1
 
+    # The two inputs are checked in the same breath, so a stale weights file is seen before
+    # anything is written rather than after. A failure here does not stop the holdings: the
+    # history is worth having whether or not the analyst workbook was saved this morning.
+    inputs_ok = run("build_inputs.py", "--dry-run", "--to", to_month) == 0
+
     print("\n" + "=" * 78)
     print("Read the report above — especially any CHECK THESE or LOOK AT THESE lines.")
+    if not inputs_ok:
+        print("\nOne of the two inputs above could not be used — see the !! lines. The")
+        print("holdings and trades can still be rebuilt; that input simply stays as it is.")
     if not args.yes:
         try:
             if input("\nWrite the history and rebuild the trades? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -124,11 +134,17 @@ def main() -> int:
         print("Fix the trade reports and run build_trades.py again — the holdings are fine.")
         return 1
 
+    # Last, and allowed to fail without taking the run down with it. These two write to the
+    # shared store rather than to the history file, so a failure leaves the previous values
+    # standing — which is a worse dashboard, not a broken one.
+    inputs_failed = run("build_inputs.py", "--to", to_month) != 0
+
     print("\n" + "=" * 78)
-    print("DONE")
+    print("DONE" if not inputs_failed else "DONE — except the inputs, see above")
     print("=" * 78)
     print(f"  {output}")
-    print("\nIn the dashboard: open Data, then Import history, and pick that file.")
+    print("\nIn the dashboard: open Data and click Load latest.")
+    print("Still drag-and-drop, by choice: GICS sectors and the Bloomberg attribution exports.")
     return 0
 
 

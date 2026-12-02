@@ -2172,6 +2172,62 @@ document.getElementById("changesThreshold").addEventListener("change", () => {
   if (fund && current && prior) renderPortfolioChanges(fund, current, prior);
 });
 
+/* ---------- what the monthly run already brought in ----------
+ *
+ * Three of the Data tab's slots are fed by the saved history and never by a dropped file,
+ * so they sat permanently empty next to six that were full. Saying what each one holds is
+ * the difference between "nothing here yet" and "last rebuilt for November".
+ */
+
+/** The note under an automatic slot, made once and reused. */
+function autoNoteFor(slotId) {
+  const slot = document.getElementById(slotId);
+  if (!slot) return null;
+  let el = slot.querySelector(".auto-note");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "auto-note";
+    slot.appendChild(el);
+  }
+  return el;
+}
+
+function renderMonthlyRunNotes() {
+  const keys = Object.keys((historyStore && historyStore.periods) || {});
+  const months = [...new Set(keys.map(k => k.split("|")[1]).filter(Boolean))].sort();
+  const funds = new Set(keys.map(k => k.split("|")[0]));
+  const span = months.length
+    ? (months.length === 1
+        ? monthLabelFromKey(months[0])
+        : `${monthLabelFromKey(months[0])} – ${monthLabelFromKey(months[months.length - 1])}`)
+    : "";
+
+  const set = (slotId, text) => {
+    const el = autoNoteFor(slotId);
+    if (el) el.textContent = text;
+  };
+
+  if (!keys.length) {
+    // Signed out, or nothing loaded yet. Saying where it comes from still beats silence:
+    // the answer to an empty slot here is Load latest, not a file picker.
+    ["slot-aum", "slot-allocation", "slot-holdings"].forEach(id =>
+      set(id, "From the saved history — click Load latest above."));
+    set("slot-trades", "");
+    return;
+  }
+
+  set("slot-aum", `From the monthly run — ${keys.length} fund-months, ${span}.`);
+  set("slot-allocation", `From the same snapshots as the AUM history — ${span}.`);
+  set("slot-holdings", `From the monthly run — ${funds.size} fund${funds.size === 1 ? "" : "s"}, to `
+    + `${monthLabelFromKey(months[months.length - 1])}.`);
+
+  // Trades keep their own uploaded-file list; this only speaks when that list is empty.
+  const tradeMonths = Object.keys((historyStore && historyStore.trades) || {});
+  set("slot-trades", state.trades.length ? "" : (tradeMonths.length
+    ? `From the monthly run — ${tradeMonths.length} month${tradeMonths.length === 1 ? "" : "s"} of trade activity.`
+    : ""));
+}
+
 /* ---------- Compare funds ----------
  *
  * The Holdings card above compares one fund against itself at two dates. This compares
@@ -3288,6 +3344,7 @@ function renderAll() {
   autoSelectPeriod(selectedFund === "all" ? listAllPeriodMonths()
                                           : listPeriodsForFund(selectedFund).map(s => s.period));
   renderHistorySummary();
+  renderMonthlyRunNotes();
   renderKpis();
   renderAumSection();
   renderFundsSection();

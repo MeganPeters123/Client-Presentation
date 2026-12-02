@@ -100,6 +100,17 @@ h1,h2,h3{ margin:0; }
 .data-panel-body{ padding:0 18px 18px; }
 .data-panel.collapsed .data-panel-body{ display:none; }
 
+/* The Data tab reads as two lists, not one grid of eight chores: what the monthly run
+   brings in, and what somebody carries in. The heading is what carries that distinction,
+   so it is a heading above the cards rather than a note under them. */
+.upload-group{ margin-bottom:22px; }
+.upload-group:last-of-type{ margin-bottom:0; }
+.upload-group-head{ margin:0 0 10px; }
+.upload-group-head h3{ margin:0; font-size:13px; font-weight:700; color:var(--ink); }
+.upload-group-head p{ margin:4px 0 0; font-size:12px; line-height:1.5; color:var(--ink-muted); max-width:76ch; }
+/* a slot the monthly run fills, sitting quietly until it has something to say */
+.upload-slot .auto-note{ margin-top:6px; font-size:11px; color:var(--ink-muted); }
+
 .upload-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; }
 @media (max-width:640px){ .upload-grid{ grid-template-columns:1fr; } }
 .upload-slot{ border:1.5px dashed var(--border); border-radius:var(--radius-md); padding:16px; text-align:center; cursor:pointer; transition:border-color .12s,background .12s; }

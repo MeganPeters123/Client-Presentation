@@ -39,6 +39,8 @@
   },
   "_exclude_funds_comment": "Funds to leave out entirely — e.g. mandates that have since closed",
   "exclude_funds": [],
+  "index_weights": "C:/path/to/Reports/Indices/Index Weights - Month End.csv",
+  "sa_income": "C:/path/to/Fund Accounting Tools/Analyst Call Data.xlsx",
   "output": "C:/path/to/Fund Accounting Tools/Presentation Dashboard/aum-history.json",
   "archive_dir": "C:/path/to/Fund Accounting Tools/Presentation Dashboard/archive",
   "trade_fund_names": {
