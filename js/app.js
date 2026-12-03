@@ -1774,6 +1774,8 @@ function renderActiveShareSection() {
   const kpi = (label, value, sub) =>
     `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div>
        <div class="delta">${sub || ""}</div></div>`;
+  // the positions table below writes a true minus; a hyphen from toFixed reads short beside it
+  const signed = (v, dp) => (v < 0 ? "−" : v > 0 ? "+" : "") + Math.abs(v).toFixed(dp);
   const futuresApplied = shown.futures.filter(f => f.applied);
   document.getElementById("activeShareKpis").innerHTML =
     kpi("Active share", `${shown.value.toFixed(1)}%`, monthLabelFromKey(shown.month)) +
@@ -1781,9 +1783,19 @@ function renderActiveShareSection() {
         includeOffshore ? "counted as active" : "excluded from this view") +
     kpi("Non-equity", `${shown.nonEquityPct.toFixed(1)}%`,
         includeNonEquity ? "counted as active" : "excluded from this view") +
-    kpi("Index futures", futuresApplied.length
-        ? futuresApplied.map(f => `${f.contracts > 0 ? "+" : ""}${f.contracts}`).join(", ")
-        : "none", futuresApplied.length ? "spread at index weight" : "no open position");
+    // The contract count alone never said whether it mattered. One contract on AMMEAY is
+    // worth 0.7 points and 385 on Bravata are worth 7.9, and a short moves it the other
+    // way -- so the tile carries the figure rather than the reader guessing from size.
+    //
+    // It also counts positions the figure could not use. Showing only the applied ones made
+    // it say "none" for a month holding 244 contracts, directly under a warning naming them.
+    kpi("Index futures", shown.futures.length
+        ? shown.futures.map(f => f.contracts == null ? "?" : signed(f.contracts, 0)).join(", ")
+        : "none",
+        !shown.futures.length ? "no open position"
+        : !futuresApplied.length ? "held, but not counted below"
+        : shown.futuresEffect == null ? "spread at index weight"
+        : `worth ${signed(shown.futuresEffect, 1)} pts, spread at index weight`);
 
   // anything that makes the number mean less than it appears to gets said, not hidden
   const warn = [];
@@ -1817,10 +1829,24 @@ function renderActiveShareSection() {
       " — the same economic exposure listed on another exchange.");
   }
 
-  const unpriced = shown.futures.filter(f => !f.applied);
-  if (unpriced.length) {
-    warn.push(`${unpriced.map(f => f.name).join(", ")} carries no contract count in the saved ` +
+  // A contract goes uncounted for one of two reasons, and they have opposite fixes.
+  const noCount = shown.futures.filter(f => !f.applied && f.notional == null);
+  const noWeights = shown.futures.filter(f => !f.applied && f.notional != null);
+  if (noCount.length) {
+    warn.push(`${noCount.map(f => f.name).join(", ")} carries no contract count in the saved ` +
       `history, so its index exposure is not counted. Rebuild the history to pick it up.`);
+  }
+  if (noWeights.length) {
+    const missing = [...new Set(noWeights.map(f => {
+      const info = months.map(m => indexInfo(m, f.code)).find(Boolean);
+      return info ? info.label : f.code;
+    }))];
+    warn.push(`${noWeights.map(f => f.name).join(", ")} is not counted: no ` +
+      `${missing.join(" / ")} weights are saved for ${monthLabelFromKey(shown.month)}. The ` +
+      `contract count is there — it is the index file that is short this month, so the ` +
+      `figure below reads as if the position were not held, and is not comparable with the ` +
+      `months either side of it. Load that month's Index Weights to fix it; rebuilding the ` +
+      `history will not.`);
   }
   if (shown.sourceSheet && /capped top40/i.test(shown.sourceSheet) && /SWIX/i.test(shown.label)) {
     warn.push(`These ${shown.label} weights were sourced from the ${shown.sourceSheet} sheet, ` +
@@ -1831,11 +1857,19 @@ function renderActiveShareSection() {
     warn.map(w => `<div class="card-subtitle" style="color:var(--bad);margin-bottom:8px;">${w}</div>`).join("") +
     notes.map(n => `<div class="card-subtitle" style="margin-bottom:8px;">${n}</div>`).join("");
 
-  renderActiveShareChart(series.map(s => ({ month: s.month, value: s.value })), shown.month);
-  document.getElementById("activeShareHeadlineSub").textContent = isNewest
+  renderActiveShareChart(
+    series.map(s => ({ month: s.month, value: s.value, valueExFutures: s.valueExFutures })),
+    shown.month);
+  const hedgedMonths = series.filter(s => s.valueExFutures != null).length;
+  document.getElementById("activeShareHeadlineSub").textContent = (isNewest
     ? `Latest reading, against ${series.length} month${series.length > 1 ? "s" : ""} measured so far`
     : `${monthLabelFromKey(shown.month)}, one of ${series.length} months measured — the newest is `
-      + `${monthLabelFromKey(series[series.length - 1].month)}`;
+      + `${monthLabelFromKey(series[series.length - 1].month)}`)
+    // An index future is spread at index weight, so it is pure overlap: a long pushes the
+    // figure down and a short pushes it up, by several points, without the book changing at
+    // all. The dashed line is the only way to tell those two apart at a glance.
+    + (hedgedMonths ? `. The dashed line leaves out the index futures overlay, which `
+        + `${hedgedMonths === 1 ? "one month" : `${hedgedMonths} of these months`} carried` : "");
 
   // the table is capped, so say what is being left out rather than implying it is the lot
   const shownRows = shown.rows.slice(0, 14);
@@ -1861,10 +1895,24 @@ function renderActiveShareSection() {
 
   // the index column shows when the monthly file landed, which is information, not a fault:
   // it is that month's cut either way, so it is never coloured as a problem
+  // Only a fund that has held a contract at some point gets the two overlay columns; for
+  // the rest they would be an empty column and a column of dashes.
+  const everHedged = series.some(s => s.valueExFutures != null);
+  document.getElementById("activeShareMonthsHead").innerHTML =
+    `<th>Month</th><th style="text-align:right;">Active share</th>`
+    + (everHedged ? `<th style="text-align:right;">Holdings only</th>`
+                  + `<th style="text-align:right;">Overlay</th>` : "")
+    + `<th>Dates</th>`;
+
   document.querySelector("#activeShareMonths tbody").innerHTML = series.slice().reverse().map(s => `
     <tr>
       <td>${monthLabelFromKey(s.month)}</td>
       <td class="num">${s.value.toFixed(1)}%</td>
+      ${everHedged ? `
+      <td class="num">${(s.valueExFutures == null ? s.value : s.valueExFutures).toFixed(1)}%</td>
+      <td class="num" title="${s.futuresEffect == null
+          ? "No index future counted this month" : "What the futures overlay is worth"}">${
+        s.futuresEffect == null ? "—" : signed(s.futuresEffect, 1)}</td>` : ""}
       <td style="font-size:11.5px;color:var(--ink-muted);"
           title="Portfolio as at ${s.fundAsOf}; index file received ${s.indexSourceDate}">
         ${s.fundAsOf}</td>

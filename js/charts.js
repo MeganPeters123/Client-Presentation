@@ -720,13 +720,32 @@ function renderActiveShareChart(points, selected) {
   const ctx = document.getElementById("activeShareChart").getContext("2d");
   if (activeShareChartInstance) activeShareChartInstance.destroy();
   const ink2 = cssVar("--ink-2"), grid = cssVar("--grid"), accent = cssVar("--accent");
+  const muted = cssVar("--ink-muted");
+
+  // A month with no overlay has no separate reading, and plotting a gap there would break
+  // the line into pieces. The reported figure IS the overlay-free figure in those months,
+  // so the second line carries it and the two converge — which says "nothing held" more
+  // plainly than a hole would.
+  const hasOverlay = points.some(p => p.valueExFutures != null);
+  const bare = points.map(p => p.valueExFutures == null ? p.value : p.valueExFutures);
 
   activeShareChartInstance = new Chart(ctx, {
     type: "line",
     data: {
       labels: points.map(p => monthLabelFromKey(p.month)),
-      datasets: [{
-        label: "Active share",
+      datasets: [...(hasOverlay ? [{
+        label: "Holdings only, overlay excluded",
+        data: bare,
+        borderColor: muted,
+        backgroundColor: muted,
+        borderDash: [5, 4],
+        borderWidth: 2,
+        pointRadius: points.map(p => p.valueExFutures == null ? 0 : 3),
+        pointHoverRadius: 4,
+        tension: 0.25,
+        fill: false
+      }] : []), {
+        label: "Active share as reported",
         data: points.map(p => p.value),
         borderColor: accent,
         backgroundColor: accent,
@@ -740,8 +759,23 @@ function renderActiveShareChart(points, selected) {
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: c => `${c.parsed.y.toFixed(1)}%` } }
+        // one line needs no key; two do
+        legend: { display: hasOverlay, position: "bottom",
+                  labels: { color: ink2, boxWidth: 18, usePointStyle: false } },
+        tooltip: {
+          callbacks: {
+            label: c => `${hasOverlay ? c.dataset.label + ": " : ""}${c.parsed.y.toFixed(1)}%`,
+            // the gap between the two lines is the whole point, so it is spelled out
+            // rather than left to be read off the axis
+            afterBody: items => {
+              if (!hasOverlay || !items.length) return "";
+              const p = points[items[0].dataIndex];
+              if (p.valueExFutures == null) return "No index future held";
+              const d = p.value - p.valueExFutures;
+              return `The overlay moves it ${d > 0 ? "+" : ""}${d.toFixed(1)} pts`;
+            }
+          }
+        }
       },
       scales: {
         x: { ticks: { color: ink2, maxRotation: 0, autoSkip: true }, grid: { color: "transparent" } },

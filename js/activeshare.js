@@ -388,37 +388,55 @@ function computeActiveShare(fund, month, { indexCode, includeOffshore = false,
     applied.push({ ...f, applied: true });
   });
 
-  const saTotal = [...sa.values()].reduce((s, v) => s + v, 0);
-  if (!saTotal) return null;
+  // The whole measurement from here on is a function of one exposure map, so it is written
+  // as one. That lets the same month be measured a second time with the overlay left out,
+  // which is the only way to tell a change in the book from a change in the hedge.
+  function measure(saMap) {
+    const saTotal = [...saMap.values()].reduce((s, v) => s + v, 0);
+    if (!saTotal) return null;
 
-  // Everything that is not equity, taken as the residual rather than classified: whatever
-  // the NAV holds beyond SA and global equity is cash, bonds and the like. Taking it as a
-  // residual also nets off the cash a long future is funded from, since the notional has
-  // already been added to the SA leg above.
-  const nonEquity = exp.total - saTotal - exp.offshore;
+    // Everything that is not equity, taken as the residual rather than classified: whatever
+    // the NAV holds beyond SA and global equity is cash, bonds and the like. Taking it as a
+    // residual also nets off the cash a long future is funded from, since the notional has
+    // already been added to the SA leg above -- and leaves that cash standing in the
+    // overlay-free measurement, which is what the fund would hold without the contract.
+    const nonEquity = exp.total - saTotal - exp.offshore;
 
-  const base = saTotal + (includeOffshore ? exp.offshore : 0)
-                       + (includeNonEquity ? nonEquity : 0);
-  if (base <= 0) return null;
-  const fw = new Map([...sa].map(([k, v]) => [k, (v / base) * 100]));
-  const offshoreWeight = includeOffshore ? (exp.offshore / base) * 100 : 0;
-  const nonEquityWeight = includeNonEquity ? (nonEquity / base) * 100 : 0;
+    const base = saTotal + (includeOffshore ? exp.offshore : 0)
+                         + (includeNonEquity ? nonEquity : 0);
+    if (base <= 0) return null;
+    const fw = new Map([...saMap].map(([k, v]) => [k, (v / base) * 100]));
+    const offshoreWeight = includeOffshore ? (exp.offshore / base) * 100 : 0;
+    const nonEquityWeight = includeNonEquity ? (nonEquity / base) * 100 : 0;
 
-  const rows = [];
-  new Set([...fw.keys(), ...Object.keys(info.weights)]).forEach(k => {
-    const f = fw.get(k) || 0, b = info.weights[k] || 0;
-    rows.push({ share: k, fund: f, bench: b, active: f - b });
-  });
-  rows.sort((a, b) => Math.abs(b.active) - Math.abs(a.active));
+    const rows = [];
+    new Set([...fw.keys(), ...Object.keys(info.weights)]).forEach(k => {
+      const f = fw.get(k) || 0, b = info.weights[k] || 0;
+      rows.push({ share: k, fund: f, bench: b, active: f - b });
+    });
+    rows.sort((a, b) => Math.abs(b.active) - Math.abs(a.active));
 
-  // neither global equity nor cash and bonds have a benchmark counterpart, so whatever
-  // weight they carry is active in full
-  const value = 0.5 * (rows.reduce((s, r) => s + Math.abs(r.active), 0)
-                       + Math.abs(offshoreWeight) + Math.abs(nonEquityWeight));
+    // neither global equity nor cash and bonds have a benchmark counterpart, so whatever
+    // weight they carry is active in full
+    const value = 0.5 * (rows.reduce((s, r) => s + Math.abs(r.active), 0)
+                         + Math.abs(offshoreWeight) + Math.abs(nonEquityWeight));
+    return { value, rows, nonEquity, offshoreWeight, nonEquityWeight };
+  }
+
+  const m = measure(sa);
+  if (!m) return null;
+  const { rows, nonEquity, offshoreWeight, nonEquityWeight } = m;
+
+  // Only worth a second pass when an overlay was actually applied. A month with no future,
+  // or with one the index file cannot place, already is its own overlay-free reading, and
+  // saying so with null rather than a repeated number keeps the two apart.
+  const bare = applied.some(f => f.applied) ? measure(exp.sa) : null;
   const mrec = indexWeightsStore.months[month] || {};
 
   return {
-    value, rows, futures: applied,
+    value: m.value, rows, futures: applied,
+    valueExFutures: bare ? bare.value : null,
+    futuresEffect: bare ? m.value - bare.value : null,
     offshorePct: (exp.offshore / exp.total) * 100,
     nonEquityPct: (nonEquity / exp.total) * 100,
     offshoreWeight, nonEquityWeight,
