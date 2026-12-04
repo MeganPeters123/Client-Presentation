@@ -50,5 +50,21 @@
   "trade_fund_currency": {
     "_comment": "Funds whose base currency is not ZAR; trade values come in base",
     "FUNDCODE": "USD"
+  },
+  "trade_classification": {
+    "_comment": "How a trade row gets an asset class. Most specific wins: security code, then security name, then the report's own type column, then its action column, then the source default. A row that matches nothing is reported as 'ASSET CLASS UNKNOWN' and counted as Unclassified, which the dashboard hides -- so the build tells you rather than guessing.",
+    "securities": {
+      "_comment": "By instrument, for the ones whose name does not say what they are. Cash and money market instruments mostly.",
+      "SECCODE": "Cash",
+      "SOME MONEY MARKET FUND": "Money Market"
+    },
+    "asset_classes": {
+      "_comment": "By the type the report itself writes, matched without regard to case.",
+      "EQUITY - FUTURE": "Derivatives"
+    },
+    "source_defaults": {
+      "_comment": "Last resort, per trade report. Rows that only match here are listed separately in the build output, so a new instrument cannot quietly inherit the wrong class.",
+      "SourceName": "Equity"
+    }
   }
 }
