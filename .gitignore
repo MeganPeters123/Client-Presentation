@@ -8,3 +8,6 @@ archive/
 
 __pycache__/
 *.pyc
+
+# Keep-alive run log — local noise, not code
+scripts/keep-awake-log.txt
